@@ -1,6 +1,7 @@
 package com.dyland.jobpilot.offer;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 import java.time.Instant;
 import java.util.List;
@@ -12,4 +13,10 @@ public interface OfferRepository extends JpaRepository<Offer, Long> {
     List<Offer> findByFilterPassedAndFetchedAtAfterOrderByFetchedAtDesc(boolean filterPassed, Instant after);
 
     List<Offer> findByFetchedAtAfterOrderByFetchedAtDesc(Instant after);
+
+    /** Offers that passed the rule filter and have no verdict yet: the scoring queue. */
+    @Query("select o from Offer o where o.filterPassed = true "
+            + "and not exists (select v from Verdict v where v.offer = o) "
+            + "order by o.fetchedAt desc")
+    List<Offer> findUnscored();
 }

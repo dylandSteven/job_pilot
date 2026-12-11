@@ -1,47 +1,75 @@
 # JobPilot stage-2 rule filter. Plain code, no AI tokens.
-# Matching is case- and accent-insensitive ("Télétravail" == "teletravail").
+# Matching is case- and accent-insensitive ("Télétravail" == "teletravail") and works on
+# whole words ("java" does not match "javascript").
 # Philosophy: reject only on positive evidence. Unknown contract or location passes,
-# so the stage-3 scorer can decide.
+# so the AI scorer can decide.
+# Rules are read at startup: restart the app after editing, then re-ingest
+# (./reset-db.sh + POST /api/ingest/run) to re-evaluate stored offers.
 
 # An offer must mention at least one of these (title + card text). Empty list = no requirement.
 include-keywords:
+  # English
   - java
   - spring
   - backend
   - back-end
-  - développeur
-  - developpeur
+  - back end
   - developer
   - software engineer
-  - ingénieur logiciel
   - full stack
   - fullstack
   - data
   - machine learning
-  - ia
   - ai
   - devops
   - cloud
   - microservices
+  # French
+  - développeur
+  - developpeur
+  - développeuse
+  - ingénieur logiciel
+  - ingénieur développement
+  - ia
+  # Spanish (Peru)
+  - desarrollador
+  - desarrolladora
+  - desarrollo
+  - programador
+  - programadora
+  - programación
+  - ingeniero de software
+  - ingeniera de software
+  - practicante      # broad (also marketing interns...): the AI scorer sorts those out
 
 # Any match rejects the offer.
 exclude-keywords:
-  - remote spain only
-  - spain only
+  # Wrong kind of contract or job
   - freelance
   - contractor
   - portage salarial
-  - junior mern
-  - mern stack
   - commercial
   - vendeur
   - technicien de maintenance
+  - junior mern
+  - mern stack
+  # Too senior
   - senior
   - lead developer
   - tech lead
   - head of
   - 10 ans d'expérience
   - 8 ans d'expérience
+  # Location restrictions written in the title or text
+  - remote spain only
+  - spain only
+  # Unpaid internships (Peru)
+  - ad honorem
+  - no remunerada
+  - no remunerado
+  - no remuneradas
+  - no remunerados
+  - sin remuneración
 
 # Company (or text) blocklist: training schools that post fake "alternance" offers, etc.
 blocked-companies:
@@ -55,7 +83,9 @@ allowed-contracts:
   - CDI
 
 # Locations you accept. Unknown location = pass.
+# No plain "remote": "United States (Remote)" means remote *within the US*.
 allowed-locations:
+  # Toulouse area
   - toulouse
   - haute-garonne
   - "(31)"
@@ -67,8 +97,11 @@ allowed-locations:
   - l'union
   - tournefeuille
   - occitanie
+  # Remote from France
+  - france
   - télétravail
   - teletravail
-  - remote
-  - full remote
-  - france
+  # Peru
+  - lima
+  - peru
+  - perú
