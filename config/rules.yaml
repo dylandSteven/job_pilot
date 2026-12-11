@@ -1,0 +1,74 @@
+# JobPilot stage-2 rule filter. Plain code, no AI tokens.
+# Matching is case- and accent-insensitive ("Télétravail" == "teletravail").
+# Philosophy: reject only on positive evidence. Unknown contract or location passes,
+# so the stage-3 scorer can decide.
+
+# An offer must mention at least one of these (title + card text). Empty list = no requirement.
+include-keywords:
+  - java
+  - spring
+  - backend
+  - back-end
+  - développeur
+  - developpeur
+  - developer
+  - software engineer
+  - ingénieur logiciel
+  - full stack
+  - fullstack
+  - data
+  - machine learning
+  - ia
+  - ai
+  - devops
+  - cloud
+  - microservices
+
+# Any match rejects the offer.
+exclude-keywords:
+  - remote spain only
+  - spain only
+  - freelance
+  - contractor
+  - portage salarial
+  - junior mern
+  - mern stack
+  - commercial
+  - vendeur
+  - technicien de maintenance
+  - senior
+  - lead developer
+  - tech lead
+  - head of
+  - 10 ans d'expérience
+  - 8 ans d'expérience
+
+# Company (or text) blocklist: training schools that post fake "alternance" offers, etc.
+blocked-companies:
+  - iscod
+
+# Contract types you accept. Detected from the card text; undetected = pass.
+allowed-contracts:
+  - STAGE
+  - ALTERNANCE
+  - CDD
+  - CDI
+
+# Locations you accept. Unknown location = pass.
+allowed-locations:
+  - toulouse
+  - haute-garonne
+  - "(31)"
+  - blagnac
+  - labège
+  - colomiers
+  - ramonville
+  - balma
+  - l'union
+  - tournefeuille
+  - occitanie
+  - télétravail
+  - teletravail
+  - remote
+  - full remote
+  - france

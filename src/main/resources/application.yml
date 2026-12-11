@@ -1,0 +1,33 @@
+spring:
+  application:
+    name: jobpilot
+  datasource:
+    url: jdbc:postgresql://localhost:5432/jobpilot
+    username: jobpilot
+    password: ${JOBPILOT_DB_PASSWORD:jobpilot}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+jobpilot:
+  rules-file: config/rules.yaml
+
+  gmail:
+    # Off by default so the app (and tests) start without Google credentials.
+    enabled: false
+    # OAuth client downloaded from Google Cloud Console (Desktop app). Never commit it.
+    credentials-file: ${user.home}/.jobpilot/credentials.json
+    tokens-dir: ${user.home}/.jobpilot/tokens
+    # Gmail search syntax. Narrow it with a label once you set up a filter (e.g. label:job-alerts).
+    query: "from:(hellowork.com OR indeed.com OR jooble.org OR jobalerts-noreply@linkedin.com) newer_than:3d"
+    max-messages: 100
+    # When set, raw alert HTML is written here so you can turn real emails into test fixtures.
+    dump-dir: email-dumps
+
+  ingest:
+    scheduled: false
+    cron: "0 0 8 * * *"
+    zone: Europe/Paris

@@ -1,0 +1,12 @@
+target/
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Secrets and local data: never commit
+credentials.json
+tokens/
+.env
+email-dumps/
+config/profile.yaml
