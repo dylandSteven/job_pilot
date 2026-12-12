@@ -36,7 +36,8 @@ public final class FilterRulesLoader {
         if (y == null) {
             return FilterRules.empty();
         }
-        return new FilterRules(y.includeKeywords, y.excludeKeywords, y.blockedCompanies, y.allowedContracts, y.allowedLocations);
+        return new FilterRules(y.includeKeywords, y.excludeKeywords, y.blockedCompanies, y.allowedContracts,
+                y.allowedLocations, y.franceLocations, y.anywhereInFranceContracts);
     }
 
     static final class RulesYaml {
@@ -50,5 +51,9 @@ public final class FilterRulesLoader {
         public Set<ContractType> allowedContracts;
         @JsonProperty("allowed-locations")
         public List<String> allowedLocations;
+        @JsonProperty("france-locations")
+        public List<String> franceLocations;
+        @JsonProperty("anywhere-in-france-contracts")
+        public Set<ContractType> anywhereInFranceContracts;
     }
 }

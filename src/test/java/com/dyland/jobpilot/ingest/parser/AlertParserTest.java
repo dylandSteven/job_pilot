@@ -32,11 +32,13 @@ public class AlertParserTest {
 
         List<ParsedOffer> offers = parser.parse(email);
 
-        assertThat(offers).extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
+        assertThat(offers)
+                .extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
                 .containsExactly(
                         tuple("Développeur Java / Spring Boot (H/F)", "Airbus", "Toulouse (31)", ContractType.CDI),
                         tuple("Stage - Développeur Backend Java", "CS Group", "Blagnac (31)", ContractType.STAGE),
-                        tuple("Junior MERN Developer - freelance", "Some Agency", "Remote Spain only", ContractType.FREELANCE));
+                        tuple("Junior MERN Developer - freelance", "Some Agency", "Remote Spain only",
+                                ContractType.FREELANCE));
         assertThat(offers.get(0).url()).isEqualTo("https://fr.indeed.com/rc/clk?jk=a1b2c3d4e5f60718&tk=xyz");
         assertThat(offers).allMatch(o -> o.source() == OfferSource.INDEED);
     }
@@ -49,9 +51,11 @@ public class AlertParserTest {
 
         List<ParsedOffer> offers = parser.parse(email);
 
-        assertThat(offers).extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
+        assertThat(offers)
+                .extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
                 .containsExactly(
-                        tuple("Alternance Développeur Full Stack Java Angular F/H", "Sopra Steria", "Toulouse - 31", ContractType.ALTERNANCE),
+                        tuple("Alternance Développeur Full Stack Java Angular F/H", "Sopra Steria", "Toulouse - 31",
+                                ContractType.ALTERNANCE),
                         tuple("Alternance Développeur Web", "ISCOD", "Toulouse (31)", ContractType.ALTERNANCE),
                         tuple("Ingénieur DevOps Cloud H/F", "Capgemini", "Paris (75)", ContractType.CDI));
         assertThat(offers.get(0).url()).isEqualTo("https://www.hellowork.com/fr-fr/emplois/58412345.html");
@@ -65,10 +69,42 @@ public class AlertParserTest {
 
         List<ParsedOffer> offers = parser.parse(email);
 
-        assertThat(offers).extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
+        assertThat(offers)
+                .extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
                 .containsExactly(
                         tuple("Développeur Back-End Java H/F", "Thales", "Labège, Occitanie", ContractType.CDI),
                         tuple("Data Engineer Stage 6 mois", "Continental", "Toulouse", ContractType.STAGE));
+    }
+
+    /**
+     * Real Jooble card digest (scrubbed): 10 cards, ids job-card-link /
+     * company-name, login token in links.
+     */
+    @Test
+    void joobleRealCardDigest() throws IOException {
+        JoobleAlertParser parser = new JoobleAlertParser();
+        RawEmail email = fixture("jooble-digest-real.html", "Jooble <subscribe@fr.jooble.org>");
+
+        List<ParsedOffer> offers = parser.parse(email);
+
+        assertThat(offers).hasSize(10);
+        ParsedOffer capgemini = offers.get(0);
+        assertThat(capgemini.title()).isEqualTo("Développeuse / développeur Java Angular - Stage H/F (Stage)");
+        assertThat(capgemini.company()).isEqualTo("CAPGEMINI FRANCE");
+        assertThat(capgemini.location()).isEqualTo("Toulouse");
+        assertThat(capgemini.contract()).isEqualTo(ContractType.STAGE);
+        assertThat(capgemini.url()).isEqualTo("https://fr.jooble.org/away/120025991344942236");
+
+        // The "Candidature en 1 clic" badge must never end up as company or title.
+        assertThat(offers).noneMatch(o -> o.company() == null || o.company().contains("clic"));
+        assertThat(offers).noneMatch(o -> o.title().contains("clic"));
+        // Login tokens must not be stored.
+        assertThat(offers).noneMatch(o -> o.url().contains("token"));
+
+        ParsedOffer devoteam = offers.stream().filter(o -> o.company().equals("Devoteam")).findFirst().orElseThrow();
+        assertThat(devoteam.title()).isEqualTo("Cloud Developer H/F");
+        assertThat(devoteam.url()).isEqualTo("https://fr.jooble.org/redir/jdp?uid=-7530388519666848726");
+        assertThat(offers.get(1).rawText()).contains("Tags: Septembre");
     }
 
     @Test
@@ -76,5 +112,14 @@ public class AlertParserTest {
         RawEmail fromIndeed = fixture("indeed-alert.html", "alert@indeed.com");
         assertThat(new HelloworkAlertParser().supports(fromIndeed)).isFalse();
         assertThat(new JoobleAlertParser().supports(fromIndeed)).isFalse();
+    }
+
+    @Test
+    void linkedInUrlsKeepOnlyTheJobId() {
+        LinkedInAlertParser parser = new LinkedInAlertParser();
+        String href = "https://www.linkedin.com/comm/jobs/view/4497991926/?refId=abc"
+                + "&midToken=AQG&midSig=0Rz&otpToken=YzRlOWMy";
+
+        assertThat(parser.offerUrl(href)).isEqualTo("https://www.linkedin.com/jobs/view/4497991926/");
     }
 }

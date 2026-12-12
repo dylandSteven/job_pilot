@@ -45,7 +45,7 @@ class RuleFilterTest {
 
     @Test
     void rejectsExcludedKeywords() {
-        FilterResult r = filter.evaluate(offer("Junior MERN developer", "Agency", "Remote Spain only", ContractType.FREELANCE));
+        FilterResult r = filter.evaluate(offer("Junior MERN developer", "Agency", "Remote Spain only", ContractType.INTERIM));
         assertThat(r.passed()).isFalse();
         assertThat(r.reasons()).anyMatch(s -> s.contains("junior mern"));
         assertThat(r.reasons()).anyMatch(s -> s.contains("contract not allowed"));
@@ -56,6 +56,27 @@ class RuleFilterTest {
         FilterResult r = filter.evaluate(offer("Ingénieur DevOps", "Capgemini", "Paris (75)", ContractType.CDI));
         assertThat(r.passed()).isFalse();
         assertThat(r.reasons()).anyMatch(s -> s.startsWith("location not allowed"));
+    }
+
+    @Test
+    void passesInternshipsAnywhereInFrance() {
+        FilterResult r = filter.evaluate(offer("Stage - Développeur Java", "Atos", "13002 Marseille", ContractType.STAGE));
+        assertThat(r.passed()).as(r.reasonsAsText()).isTrue();
+    }
+
+    @Test
+    void rejectsJobsOutsideToulouseUnlessInternship() {
+        FilterResult cdi = filter.evaluate(offer("Développeur Java", "Atos", "Bordeaux (33)", ContractType.CDI));
+        FilterResult unknown = filter.evaluate(offer("Développeur Java", "Atos", "Lyon", ContractType.UNKNOWN));
+        assertThat(cdi.passed()).isFalse();
+        assertThat(unknown.passed()).isFalse();
+        assertThat(cdi.reasons()).anyMatch(s -> s.startsWith("location not allowed for CDI"));
+    }
+
+    @Test
+    void passesAnyContractInToulouseAndPeru() {
+        assertThat(filter.evaluate(offer("Développeur Java", "Airbus", "Blagnac (31)", ContractType.CDI)).passed()).isTrue();
+        assertThat(filter.evaluate(offer("Desarrollador Java", "BCP", "Lima (Hybrid)", ContractType.UNKNOWN)).passed()).isTrue();
     }
 
     @Test

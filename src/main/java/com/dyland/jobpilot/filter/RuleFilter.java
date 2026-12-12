@@ -5,12 +5,15 @@ import com.dyland.jobpilot.offer.ContractType;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Stage 2: cheap, deterministic filter. Rejects only on positive evidence;
  * an offer with unknown contract or location passes and is left to the scorer.
  */
 public class RuleFilter {
+
+    private static final Pattern FRENCH_DEPARTMENT_OR_POSTCODE = Pattern.compile("\\((0[1-9]|[1-8]\\d|9[0-5]|2a|2b)\\)|\\b(0[1-9]|[1-8]\\d|9[0-5])\\d{3}\\b");
 
     private final FilterRules rules;
 
@@ -55,10 +58,19 @@ public class RuleFilter {
 
         String location = TextNormalizer.normalize(offer.location());
         if (!location.isEmpty() && !rules.allowedLocations().isEmpty()) {
-            boolean locationOk = rules.allowedLocations().stream()
+            boolean anyContractOk = rules.allowedLocations().stream()
                     .anyMatch(loc -> TextNormalizer.containsTerm(location, loc));
-            if (!locationOk) {
-                rejections.add("location not allowed: " + offer.location());
+            if (!anyContractOk) {
+                // Outside the "any contract" area: some contracts (internships) are accepted anywhere in France.
+                boolean inFrance = isInFrance(location);
+                boolean contractOkAnywhere = contract != null && rules.anywhereInFranceContracts().contains(contract);
+                if (!(inFrance && contractOkAnywhere)) {
+                    rejections.add(inFrance
+                            ? "location not allowed for " + (contract == null ? ContractType.UNKNOWN : contract)
+                              + ": " + offer.location() + " (outside the main area, only "
+                              + rules.anywhereInFranceContracts() + ")"
+                            : "location not allowed: " + offer.location());
+                }
             }
         }
 
@@ -66,6 +78,12 @@ public class RuleFilter {
             return new FilterResult(true, List.of("passed rule filter"));
         }
         return new FilterResult(false, rejections);
+    }
+
+    /** A French department "(13)", a French postcode "13002", or a word from france-locations. */
+    private boolean isInFrance(String normalizedLocation) {
+        return FRENCH_DEPARTMENT_OR_POSTCODE.matcher(normalizedLocation).find()
+                || rules.franceLocations().stream().anyMatch(w -> TextNormalizer.containsTerm(normalizedLocation, w));
     }
 
     private static String nz(String s) {

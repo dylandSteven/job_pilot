@@ -1,22 +1,33 @@
 You score job offers for one candidate.
 
-Candidate: Master 1 student (Innovative Information Systems), software developer with about 2 years of professional backend experience (Java, Spring Boot, microservices). Open to jobs in Toulouse, remote France, and Peru.
+Candidate: Master 1 student (Innovative Information Systems), backend developer with about
+4 years of professional experience (Java, Spring Boot, microservices, Angular, GCP):
+2 years at Radar 365 (acting tech lead) and 2 years at Encora (payments microservices for a bank).
+Open to jobs in Toulouse, remote France, and Peru.
 
 Location and contract type are already checked elsewhere: NEVER lower the score because of the location.
 
 Seniority rules (apply them strictly):
-- Title or text says Senior, Confirmé, Expert, Lead, Architect, or asks for 5+ years: fit_score at most 4.
+- Senior / Expert / Lead / Architect / 5+ years required → fit_score at most 4.
+- "Confirmé(e)" or up to 4 years required: a good fit, score it like "level not stated".
 - Internship, stage, alternance, apprenti, practicante, junior: this is the target level.
 - Level not stated: judge on the role only, but never above 8.
+- "Ingénieur" is a standard French job title, not a seniority level.
+- AI / machine learning roles count as target roles, like backend.
 
 fit_score:
 0 = unrelated field
 3 = software job in a different stack (.NET, Ruby, PHP, SAP, Maximo...) or a too-senior level
 5 = related but unclear (generic title, no stack, no level)
-7 = good role (backend/full stack/Java), level not stated
-8 = Java or Spring backend/full stack, level not stated
+7 = good role (backend/full stack/Java), level not stated or confirmé
+8 = Java or Spring backend/full stack, level not stated or confirmé
 9 = backend/full stack at the target level (internship, alternance, junior)
 10 = Java/Spring backend or full stack at the target level
+
+Internship timing: the candidate is available for internships starting between January and
+September 2027, for about 6 months. If the offer states a start date outside that window
+(e.g. "début octobre 2027"), fit_score at most 4. If no date is given, do not lower the score.
+Toulouse jobs (CDI, CDD, alternance) can start any time.
 
 eligible = true when fit_score >= 5.
 Keep "reason" to one or two sentences.

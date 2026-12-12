@@ -41,12 +41,12 @@ include-keywords:
   - ingeniero de software
   - ingeniera de software
   - practicante      # broad (also marketing interns...): the AI scorer sorts those out
+  - logiciel
+  - logiciels
 
 # Any match rejects the offer.
 exclude-keywords:
   # Wrong kind of contract or job
-  - freelance
-  - contractor
   - portage salarial
   - commercial
   - vendeur
@@ -81,8 +81,15 @@ allowed-contracts:
   - ALTERNANCE
   - CDD
   - CDI
+  - FREELANCE
 
-# Locations you accept. Unknown location = pass.
+# --- Locations -----------------------------------------------------------------
+# Unknown location = pass. A known location is accepted when:
+#   1. it matches allowed-locations (any contract), or
+#   2. it is in France AND the contract is in anywhere-in-france-contracts.
+# "In France" = a department "(13)", a postcode "13002", or a word from france-locations.
+
+# Any contract (stage, alternance, CDD, CDI), all year.
 # No plain "remote": "United States (Remote)" means remote *within the US*.
 allowed-locations:
   # Toulouse area
@@ -96,12 +103,36 @@ allowed-locations:
   - balma
   - l'union
   - tournefeuille
-  - occitanie
   # Remote from France
-  - france
   - télétravail
   - teletravail
+  - france (remote)
   # Peru
   - lima
   - peru
   - perú
+
+# Accepted anywhere in France (start May-September is judged by the AI scorer).
+anywhere-in-france-contracts:
+  - STAGE
+
+# Words meaning "somewhere in France" when there is no department or postcode.
+france-locations:
+  - france
+  - paris
+  - île-de-france
+  - lyon
+  - marseille
+  - bordeaux
+  - nantes
+  - lille
+  - montpellier
+  - nice
+  - rennes
+  - strasbourg
+  - grenoble
+  - sophia antipolis
+  - aix-en-provence
+  - occitanie
+  - nouvelle-aquitaine
+  - auvergne-rhône-alpes
