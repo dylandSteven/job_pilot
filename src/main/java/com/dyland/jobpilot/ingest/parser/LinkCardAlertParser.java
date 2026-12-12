@@ -26,7 +26,9 @@ import java.util.regex.Pattern;
  * Shared strategy for alert emails: every job is a "card" (table cell or div) containing
  * one link to the job page, the title, then company and location lines.
  *
- * <p>Subclasses only declare how to recognise the sender and the job links. Job boards change
+ * <p>Subclasses declare how to recognise the sender and the job links. By default that is done with
+ * regex patterns; a board whose links need real code (Indeed hides them in compressed tracking
+ * links) overrides {@link #isJobLink}, {@link #jobKey} and {@link #offerUrl}. Job boards change
  * their email templates, so when a parser stops finding offers, dump a real email
  * (jobpilot.gmail.dump-dir), add it under src/test/resources/emails and adjust the pattern.
  */
@@ -36,13 +38,19 @@ public abstract class LinkCardAlertParser implements AlertParser {
             "p", "div", "td", "th", "tr", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "table", "tbody", "section");
 
     private static final Pattern NOISE = Pattern.compile(
-            "^(voir l'offre|voir l offre|postuler|candidater|view job|apply( now)?|see job|en savoir plus|"
+            "^(voir l'offre|voir l offre|voir l'emploi|voir l emploi|voir l'annonce|voir l annonce|postuler|candidater|view job|apply( now)?|see job|en savoir plus|"
                     + "nouveau|new|sponsorise|sponsored|easily apply|candidature simplifiee|repondre rapidement|"
                     + "il y a .*|publie .*|posted .*|\\d+ (jours?|days?|heures?|hours?) ago|"
-                    + "se desabonner|unsubscribe|.*\\d+ ?(€|k€|eur).*)$");
+                    + "se desabonner|unsubscribe|.*\\d+ ?(€|k€|eur).*|"
+                    + "ver empleo|ver oferta|mas informacion|postularme|postulate|postular ahora)$");
 
+    /** Unambiguous location markers: a department "(31)", a postcode, or a work-mode tag "(Hybrid)". */
+    private static final Pattern STRONG_LOCATION = Pattern.compile(
+            "\\(\\d{2,3}\\)|\\b\\d{5}\\b|\\((remote|hybrid|hybride|on-site|presentiel|teletravail)\\)");
+
+    /** Weak hints: a city or region name. Company names can contain them too ("Liebherr-Aerospace Toulouse SAS"). */
     private static final Pattern LOCATION_HINT = Pattern.compile(
-            "\\(\\d{2,3}\\)|\\b\\d{5}\\b|teletravail|remote|hybride|hybrid|france|toulouse|paris|lyon|bordeaux|marseille|nantes|lille|montpellier|occitanie|,\\s*[a-z-]+$");
+            "teletravail|remote|hybride|hybrid|france|toulouse|paris|lyon|bordeaux|marseille|nantes|lille|montpellier|occitanie|lima|peru|,\\s*[a-z-]+$");
 
     private static final int MAX_CARD_DEPTH = 8;
 
@@ -56,10 +64,26 @@ public abstract class LinkCardAlertParser implements AlertParser {
      */
     protected abstract Pattern jobIdPattern();
 
-    String jobKey(String href) {
+    // ---- Template Method hooks: defaults use the patterns, subclasses may override ----
+
+    /** Does this link point to a job? Default: the href matches {@link #jobLinkPattern()}. */
+    protected boolean isJobLink(String href) {
+        return jobLinkPattern().matcher(href).find();
+    }
+
+    /**
+     * Identity of the job behind a link. Title link, logo and "apply" button of one card must
+     * return the same key. Default: group 1 of {@link #jobIdPattern()}, else the cleaned URL.
+     */
+    protected String jobKey(String href) {
         String cleaned = UrlCleaner.clean(href);
         Matcher m = jobIdPattern().matcher(cleaned);
         return m.find() ? m.group(1) : cleaned;
+    }
+
+    /** URL stored for the offer. Default: href without tracking parameters. */
+    protected String offerUrl(String href) {
+        return UrlCleaner.clean(href);
     }
 
     @Override
@@ -75,16 +99,18 @@ public abstract class LinkCardAlertParser implements AlertParser {
         }
         Document doc = Jsoup.parse(email.html());
         List<Element> jobLinks = doc.select("a[href]").stream()
-                .filter(a -> jobLinkPattern().matcher(a.attr("href")).find())
+                .filter(a -> isJobLink(a.attr("href")))
                 .toList();
 
-        // Several links (logo, title, "apply" button) often point to the same job: keep the first card per title+company.
+        // Several links (title, logo, "apply" button) point to the same job: keep one offer per job key.
+        // Known button texts are skipped as noise; if an unknown one slips through ("Voir l'emploi"),
+        // the real title still wins because it is longer.
         Map<String, ParsedOffer> offers = new LinkedHashMap<>();
         for (Element link : jobLinks) {
             ParsedOffer offer = toOffer(link, jobLinks);
             if (offer != null) {
-                String key = TextNormalizer.normalize(offer.title()) + "|" + TextNormalizer.normalize(offer.company());
-                offers.putIfAbsent(key, offer);
+                offers.merge(jobKey(link.attr("href")), offer,
+                        (kept, candidate) -> candidate.title().length() > kept.title().length() ? candidate : kept);
             }
         }
         return new ArrayList<>(offers.values());
@@ -108,7 +134,9 @@ public abstract class LinkCardAlertParser implements AlertParser {
             }
         }
 
-        String location = rest.stream().filter(LinkCardAlertParser::looksLikeLocation).findFirst().orElse(null);
+        // Prefer a line with a postcode or "(31)" over a line that merely contains a city name.
+        String location = rest.stream().filter(LinkCardAlertParser::isStrongLocation).findFirst()
+                .orElseGet(() -> rest.stream().filter(LinkCardAlertParser::looksLikeLocation).findFirst().orElse(null));
         String company = rest.stream()
                 .filter(l -> !l.equals(location))
                 .filter(l -> ContractDetector.detect(l) == ContractType.UNKNOWN)
@@ -116,7 +144,7 @@ public abstract class LinkCardAlertParser implements AlertParser {
 
         String rawText = String.join("\n", cardLines);
         ContractType contract = ContractDetector.detect(rawText);
-        String url = UrlCleaner.clean(link.attr("href"));
+        String url = offerUrl(link.attr("href"));
         return new ParsedOffer(source(), title, company, location, contract, url, rawText);
     }
 
@@ -174,7 +202,7 @@ public abstract class LinkCardAlertParser implements AlertParser {
         });
         List<String> lines = new ArrayList<>();
         for (String raw : sb.toString().split("\n")) {
-            String line = raw.replace(' ', ' ').replaceAll("\\s+", " ").trim();
+            String line = raw.replaceAll("[\u200B\u200C\u200D\uFEFF]", "").replace(' ', ' ').replaceAll("\\s+", " ").trim();
             if (!line.isEmpty() && (lines.isEmpty() || !lines.get(lines.size() - 1).equals(line))) {
                 lines.add(line);
             }
@@ -186,7 +214,12 @@ public abstract class LinkCardAlertParser implements AlertParser {
         return NOISE.matcher(TextNormalizer.normalize(line)).matches();
     }
 
+    static boolean isStrongLocation(String line) {
+        return STRONG_LOCATION.matcher(TextNormalizer.normalize(line)).find();
+    }
+
     static boolean looksLikeLocation(String line) {
-        return LOCATION_HINT.matcher(TextNormalizer.normalize(line)).find();
+        String normalized = TextNormalizer.normalize(line);
+        return STRONG_LOCATION.matcher(normalized).find() || LOCATION_HINT.matcher(normalized).find();
     }
 }
