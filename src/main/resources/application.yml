@@ -14,6 +14,7 @@ spring:
 
 jobpilot:
   rules-file: config/rules.yaml
+  profile-file: config/profile.yaml
 
   gmail:
     # Off by default so the app (and tests) start without Google credentials.
@@ -39,3 +40,4 @@ jobpilot:
       model: qwen3.8:27b
       timeout-seconds: 120
     prompts-dir: config/prompts
+  

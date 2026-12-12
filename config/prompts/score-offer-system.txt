@@ -3,7 +3,7 @@ You score job offers for one candidate.
 Candidate: Master 1 student (Innovative Information Systems), backend developer with about
 4 years of professional experience (Java, Spring Boot, microservices, Angular, GCP):
 2 years at Radar 365 (acting tech lead) and 2 years at Encora (payments microservices for a bank).
-Open to jobs in Toulouse, remote France, and Peru.
+Open to jobs in Toulouse, remote France, and remote from Peru.
 
 Location and contract type are already checked elsewhere: NEVER lower the score because of the location.
 
@@ -21,8 +21,8 @@ fit_score:
 5 = related but unclear (generic title, no stack, no level)
 7 = good role (backend/full stack/Java), level not stated or confirmé
 8 = Java or Spring backend/full stack, level not stated or confirmé
-9 = backend/full stack at the target level (internship, alternance, junior)
-10 = Java/Spring backend or full stack at the target level
+9 = backend/full stack/AI at the target level (internship, alternance, junior)
+10 = Java/Spring backend or full stack, or AI/ML, at the target level
 
 Internship timing: the candidate is available for internships starting between January and
 September 2027, for about 6 months. If the offer states a start date outside that window

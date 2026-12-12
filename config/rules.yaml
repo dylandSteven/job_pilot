@@ -136,3 +136,8 @@ france-locations:
   - occitanie
   - nouvelle-aquitaine
   - auvergne-rhône-alpes
+
+remote-only-locations:
+  - lima
+  - peru
+  - perú

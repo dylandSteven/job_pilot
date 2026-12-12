@@ -1,0 +1,117 @@
+package com.dyland.jobpilot.letter;
+
+import com.dyland.jobpilot.offer.Offer;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.NoSuchElementException;
+
+@RestController
+@RequestMapping("/api/letters")
+public class LetterController {
+
+    private final LetterService service;
+    private final LetterRepository letters;
+
+    public LetterController(LetterService service, LetterRepository letters) {
+        this.service = service;
+        this.letters = letters;
+    }
+
+    /** Drafts letters for APPLY offers that have none yet. ~20-60 s per letter with the local model. */
+    @PostMapping("/generate")
+    public LetterReport generate(@RequestParam(defaultValue = "5") int limit) {
+        return service.generateForApplyOffers(limit);
+    }
+
+    /** New letter for one offer, e.g. to regenerate or force a language: ?language=en */
+    @PostMapping("/generate/{offerId}")
+    public LetterDto generateOne(@PathVariable Long offerId, @RequestParam(required = false) String language) {
+        LetterLanguage forced = language == null ? null : LetterLanguage.fromCode(language);
+        Letter letter = service.generateFor(offerId, forced);
+        return letters.findByIdWithOffer(letter.getId()).map(LetterDto::from).orElseThrow();
+    }
+
+    /** List, newest first. Optional filter: ?status=DRAFT */
+    @GetMapping
+    public List<LetterDto> list(@RequestParam(required = false) LetterStatus status) {
+        List<Letter> result = status == null ? letters.findAllWithOffer() : letters.findByStatusWithOffer(status);
+        return result.stream().map(LetterDto::from).toList();
+    }
+
+    /** Just the text, readable in the terminal: curl localhost:8080/api/letters/3/text */
+    @GetMapping(value = "/{id}/text", produces = MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8")
+    public String text(@PathVariable Long id) {
+        return find(id).getBody();
+    }
+
+    /** Replace the text after editing it yourself. Goes back to DRAFT. */
+    @PutMapping(value = "/{id}/text", consumes = MediaType.TEXT_PLAIN_VALUE)
+    @Transactional
+    public LetterDto edit(@PathVariable Long id, @RequestBody String body) {
+        Letter letter = find(id);
+        letter.edit(body);
+        letters.flush();   // runs @PreUpdate now, so updatedAt in the answer is current
+        return LetterDto.from(letter);
+    }
+
+    @PostMapping("/{id}/approve")
+    @Transactional
+    public LetterDto approve(@PathVariable Long id) {
+        Letter letter = find(id);
+        letter.approve();
+        letters.flush();   // runs @PreUpdate now, so updatedAt in the answer is current
+        return LetterDto.from(letter);
+    }
+
+    /** Call it after YOU sent the application. */
+    @PostMapping("/{id}/sent")
+    @Transactional
+    public LetterDto sent(@PathVariable Long id) {
+        Letter letter = find(id);
+        letter.markSent();
+        letters.flush();   // runs @PreUpdate now, so updatedAt in the answer is current
+        return LetterDto.from(letter);
+    }
+
+    private Letter find(Long id) {
+        return letters.findByIdWithOffer(id).orElseThrow(() -> new NoSuchElementException("No letter " + id));
+    }
+
+    @ExceptionHandler(NoSuchElementException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public String notFound(NoSuchElementException e) {
+        return e.getMessage();
+    }
+
+    @ExceptionHandler({IllegalStateException.class, IllegalArgumentException.class})
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public String badRequest(RuntimeException e) {
+        return e.getMessage();
+    }
+
+    public record LetterDto(Long id, Long offerId, String offerTitle, String company, String offerUrl,
+                            String language, LetterStatus status, List<String> warnings, String body, String model,
+                            Long durationMs, Instant createdAt, Instant updatedAt) {
+        static LetterDto from(Letter l) {
+            Offer o = l.getOffer();
+            // Recomputed on every read: if you edit the text by hand, the warnings follow.
+            return new LetterDto(l.getId(), o.getId(), o.getTitle(), o.getCompany(), o.getUrl(),
+                    l.getLanguage().code(), l.getStatus(), LetterLint.check(l.getBody()), l.getBody(),
+                    l.getModelUsed(), l.getDurationMs(), l.getCreatedAt(), l.getUpdatedAt());
+        }
+    }
+}

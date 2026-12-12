@@ -37,7 +37,7 @@ public final class FilterRulesLoader {
             return FilterRules.empty();
         }
         return new FilterRules(y.includeKeywords, y.excludeKeywords, y.blockedCompanies, y.allowedContracts,
-                y.allowedLocations, y.franceLocations, y.anywhereInFranceContracts);
+                y.allowedLocations, y.franceLocations, y.anywhereInFranceContracts, y.remoteOnlyLocations);
     }
 
     static final class RulesYaml {
@@ -55,5 +55,7 @@ public final class FilterRulesLoader {
         public List<String> franceLocations;
         @JsonProperty("anywhere-in-france-contracts")
         public Set<ContractType> anywhereInFranceContracts;
+        @JsonProperty("remote-only-locations")
+        public List<String> remoteOnlyLocations;
     }
 }

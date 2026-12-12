@@ -10,3 +10,6 @@ tokens/
 .env
 email-dumps/
 config/profile.yaml
+
+letters/
+atos.txt

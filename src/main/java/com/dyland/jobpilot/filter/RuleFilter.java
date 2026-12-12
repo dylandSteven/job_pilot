@@ -15,6 +15,9 @@ public class RuleFilter {
 
     private static final Pattern FRENCH_DEPARTMENT_OR_POSTCODE = Pattern.compile("\\((0[1-9]|[1-8]\\d|9[0-5]|2a|2b)\\)|\\b(0[1-9]|[1-8]\\d|9[0-5])\\d{3}\\b");
 
+    /** Words showing the job can be done remotely ("Peru (Remote)", "Lima (remoto)"). Hybrid is not remote. */
+    private static final List<String> REMOTE_MARKERS = List.of("remote", "remoto", "teletrabajo", "100% remoto", "full remote");
+
     private final FilterRules rules;
 
     public RuleFilter(FilterRules rules) {
@@ -71,6 +74,16 @@ public class RuleFilter {
                               + rules.anywhereInFranceContracts() + ")"
                             : "location not allowed: " + offer.location());
                 }
+            }
+        }
+
+        // Some places are accepted only when the job is remote: you can't do an on-site job in Lima from Toulouse.
+        if (!location.isEmpty()) {
+            boolean remoteOnlyPlace = rules.remoteOnlyLocations().stream()
+                    .anyMatch(loc -> TextNormalizer.containsTerm(location, loc));
+            boolean remote = REMOTE_MARKERS.stream().anyMatch(m -> TextNormalizer.containsTerm(location, m));
+            if (remoteOnlyPlace && !remote) {
+                rejections.add("location only accepted if remote: " + offer.location());
             }
         }
 

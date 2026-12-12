@@ -27,11 +27,16 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Stage 3: the second filter. Sends each offer that passed the rules to the model and stores a Verdict.
+ * Stage 3: the second filter. Sends each offer that passed the rules to the
+ * model and stores a Verdict.
  *
- * <p>No @Transactional on run(): a run lasts minutes (one model call per offer), and holding a
- * database transaction open that long is a bad idea. Each save() commits on its own, so if the
- * run stops halfway, the verdicts already saved are kept and the rest are scored next time.
+ * <p>
+ * No @Transactional on run(): a run lasts minutes (one model call per offer),
+ * and holding a
+ * database transaction open that long is a bad idea. Each save() commits on its
+ * own, so if the
+ * run stops halfway, the verdicts already saved are kept and the rest are
+ * scored next time.
  */
 @Service
 public class ScoringService {
@@ -52,7 +57,10 @@ public class ScoringService {
             }
             """;
 
-    /** Card text longer than this is cut: protects against parser junk (whole emails in raw_text). */
+    /**
+     * Card text longer than this is cut: protects against parser junk (whole emails
+     * in raw_text).
+     */
     private static final int MAX_TEXT_CHARS = 1500;
     private static final int MAX_ANSWER_TOKENS = 400;
 
@@ -63,7 +71,7 @@ public class ScoringService {
     private final Path promptsDir;
 
     public ScoringService(LlmRouter llm, OfferRepository offers, VerdictRepository verdicts,
-                          ObjectMapper json, JobPilotProperties properties) {
+            ObjectMapper json, JobPilotProperties properties) {
         this.llm = llm;
         this.offers = offers;
         this.verdicts = verdicts;
@@ -74,7 +82,7 @@ public class ScoringService {
     /** Scores at most {@code limit} unscored offers, newest first. */
     public ScoringReport run(int limit) {
         long start = System.currentTimeMillis();
-        String systemPrompt = readPrompt();   // read once per run: edit the file, no restart needed
+        String systemPrompt = readPrompt(); // read once per run: edit the file, no restart needed
 
         List<Offer> queue = offers.findUnscored();
         List<Offer> batch = queue.subList(0, Math.min(limit, queue.size()));
@@ -140,7 +148,7 @@ public class ScoringService {
     }
 
     /** What the model sees about one offer. Only facts we have; no guessing. */
-    static String userMessage(Offer offer) {
+    public static String userMessage(Offer offer) {
         StringBuilder sb = new StringBuilder();
         sb.append("Title: ").append(offer.getTitle()).append('\n');
         if (offer.getCompany() != null && !offer.getCompany().isBlank()) {
