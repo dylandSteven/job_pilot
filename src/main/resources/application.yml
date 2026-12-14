@@ -13,9 +13,12 @@ spring:
     enabled: true
 
 jobpilot:
+  apply:
+      auto-consent: true
+      ai-tool-consent: agree      # or: disagree
+
   rules-file: config/rules.yaml
   profile-file: config/profile.yaml
-
   gmail:
     # Off by default so the app (and tests) start without Google credentials.
     enabled: false

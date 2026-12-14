@@ -92,4 +92,12 @@ public class Offer {
     public String getGmailMessageId() { return gmailMessageId; }
     public boolean isFilterPassed() { return filterPassed; }
     public String getFilterReasons() { return filterReasons; }
+
+    /** Applies a new rule-filter result. Returns true if the decision or the reasons changed. */
+    public boolean applyFilterResult(boolean passed, String reasons) {
+        boolean changed = passed != filterPassed || !java.util.Objects.equals(reasons, filterReasons);
+        this.filterPassed = passed;
+        this.filterReasons = reasons;
+        return changed;
+    }
 }

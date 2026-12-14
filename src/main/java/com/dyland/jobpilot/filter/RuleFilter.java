@@ -2,7 +2,13 @@ package com.dyland.jobpilot.filter;
 
 import com.dyland.jobpilot.ingest.ParsedOffer;
 import com.dyland.jobpilot.offer.ContractType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -10,21 +16,63 @@ import java.util.regex.Pattern;
 /**
  * Stage 2: cheap, deterministic filter. Rejects only on positive evidence;
  * an offer with unknown contract or location passes and is left to the scorer.
+ *
+ * <p>Created with {@link #fromFile}, it re-reads rules.yaml whenever the file changes:
+ * edit the rules, then ingest or POST /api/offers/refilter, no restart needed.
  */
 public class RuleFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(RuleFilter.class);
 
     private static final Pattern FRENCH_DEPARTMENT_OR_POSTCODE = Pattern.compile("\\((0[1-9]|[1-8]\\d|9[0-5]|2a|2b)\\)|\\b(0[1-9]|[1-8]\\d|9[0-5])\\d{3}\\b");
 
     /** Words showing the job can be done remotely ("Peru (Remote)", "Lima (remoto)"). Hybrid is not remote. */
     private static final List<String> REMOTE_MARKERS = List.of("remote", "remoto", "teletrabajo", "100% remoto", "full remote");
 
-    private final FilterRules rules;
+    private final Path file;              // null when built from fixed rules (tests)
+    private volatile FilterRules rules;
+    private volatile long loadedAt;       // last-modified time of the file we loaded
 
+    /** Fixed rules, never reloaded. Used by tests. */
     public RuleFilter(FilterRules rules) {
+        this.file = null;
         this.rules = rules;
     }
 
+    private RuleFilter(Path file) {
+        this.file = file;
+        reloadIfChanged();
+    }
+
+    /** Rules read from a YAML file and re-read when the file changes. */
+    public static RuleFilter fromFile(Path file) {
+        return new RuleFilter(file);
+    }
+
+    /** Current rules: reloads rules.yaml first if it was edited since the last load. */
+    public FilterRules rules() {
+        reloadIfChanged();
+        return rules;
+    }
+
+    private synchronized void reloadIfChanged() {
+        if (file == null) {
+            return;
+        }
+        try {
+            long modified = Files.getLastModifiedTime(file).toMillis();
+            if (rules == null || modified != loadedAt) {
+                rules = FilterRulesLoader.load(file);
+                loadedAt = modified;
+                log.info("Filter rules loaded from {}", file.toAbsolutePath());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read rules file " + file.toAbsolutePath(), e);
+        }
+    }
+
     public FilterResult evaluate(ParsedOffer offer) {
+        FilterRules rules = rules();
         List<String> rejections = new ArrayList<>();
 
         String title = TextNormalizer.normalize(offer.title());
@@ -65,7 +113,7 @@ public class RuleFilter {
                     .anyMatch(loc -> TextNormalizer.containsTerm(location, loc));
             if (!anyContractOk) {
                 // Outside the "any contract" area: some contracts (internships) are accepted anywhere in France.
-                boolean inFrance = isInFrance(location);
+                boolean inFrance = isInFrance(location, rules);
                 boolean contractOkAnywhere = contract != null && rules.anywhereInFranceContracts().contains(contract);
                 if (!(inFrance && contractOkAnywhere)) {
                     rejections.add(inFrance
@@ -94,7 +142,7 @@ public class RuleFilter {
     }
 
     /** A French department "(13)", a French postcode "13002", or a word from france-locations. */
-    private boolean isInFrance(String normalizedLocation) {
+    private static boolean isInFrance(String normalizedLocation, FilterRules rules) {
         return FRENCH_DEPARTMENT_OR_POSTCODE.matcher(normalizedLocation).find()
                 || rules.franceLocations().stream().anyMatch(w -> TextNormalizer.containsTerm(normalizedLocation, w));
     }
