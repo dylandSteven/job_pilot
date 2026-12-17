@@ -128,6 +128,12 @@ public class ApplyController {
         }
     }
 
+    @ExceptionHandler(BrowserSession.FillerBusyException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public String busy(BrowserSession.FillerBusyException e) {
+        return e.getMessage();
+    }
+
     static class AlreadyAppliedException extends RuntimeException {
         AlreadyAppliedException(String message) {
             super(message);

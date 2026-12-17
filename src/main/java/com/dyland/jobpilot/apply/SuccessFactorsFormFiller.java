@@ -80,8 +80,58 @@ public class SuccessFactorsFormFiller {
     }
 
     /** internship = true: "Prétentions salariales" gets jobpilot.apply.internship-salary (if set). */
+    /** One application to fill: everything the filler needs, checked before the browser starts. */
+    public record Job(String url, String source, Long offerId, Long letterId, Path letterPdf, boolean internship) {
+    }
+
+    /** A filled form waiting for YOUR click on Postuler. */
+    private record Filled(Job job, Page page, String formUrl, boolean letterAttached) {
+    }
+
     public void start(String offerUrl, String source, Long offerId, Long letterId, boolean internship) {
-        if (!offerUrl.startsWith("http")) {
+        Job job = prepare(offerUrl, source, offerId, letterId, internship);
+        browser.runInBackground(() -> {
+            Filled f = fillOne(job);
+            if (f != null) {
+                log.info("SF: done. Now YOU: check every section and click 'Postuler'.");
+                watch(List.of(f));
+            }
+        });
+    }
+
+    /**
+     * Batch (your workflow, 17/12/2026): fills ALL the forms one after another, each in its own tab, without
+     * waiting for you; then you review the tabs one by one and click Postuler in each. Every tab is watched:
+     * the confirmation marks THAT tab's offer APPLIED and its letter SENT. A tab closed without submitting
+     * marks nothing.
+     */
+    public void startBatch(List<Job> jobs) {
+        browser.runInBackground(() -> {
+            List<Filled> ready = new java.util.ArrayList<>();
+            for (int i = 0; i < jobs.size(); i++) {
+                Job job = jobs.get(i);
+                log.info("SF batch: {}/{} — offer {}", i + 1, jobs.size(), job.offerId());
+                try {
+                    Filled f = fillOne(job);
+                    if (f != null) {
+                        ready.add(f);
+                    }
+                } catch (RuntimeException e) {
+                    log.warn("SF batch: offer {} skipped ({})", job.offerId(), e.getMessage());
+                }
+            }
+            log.info("SF batch: {} of {} forms ready. Review each tab and click 'Postuler' (or close the tab to skip). "
+                    + "Ready: {}", ready.size(), jobs.size(), ready.stream().map(f -> f.job().offerId()).toList());
+            if (!ready.isEmpty()) {
+                ready.get(0).page().bringToFront();
+                watch(ready);
+            }
+        });
+    }
+
+    /** Checks the letter (approved, not sent) and writes its PDF; throws before anything opens. */
+    public Job prepare(String offerUrl, String source, Long offerId, Long letterId, boolean internship) {
+        if (offerUrl == null || !offerUrl.startsWith("http")) {
             throw new IllegalArgumentException("Not a URL: " + offerUrl);
         }
         if (!Files.isReadable(me.cvFile())) {
@@ -105,70 +155,95 @@ public class SuccessFactorsFormFiller {
                 throw new IllegalStateException(e.getMessage(), e);
             }
         }
-        Path pdf = letterPdf;
-        browser.runInBackground(() -> fill(offerUrl, source, offerId, letterId, pdf, internship));
+        return new Job(offerUrl, source, offerId, letterId, letterPdf, internship);
     }
 
-    private void fill(String offerUrl, String source, Long offerId, Long letterId, Path letterPdf, boolean internship) {
-        log.info("SF: start (source {}, letter {}, offer {})", source,
-                letterPdf == null ? "NONE" : letterPdf.getFileName(), offerId == null ? "not tracked" : offerId);
+    /** Opens the offer, reaches the SuccessFactors form, fills it. Does NOT wait for your click. */
+    private Filled fillOne(Job job) {
+        log.info("SF: start (source {}, letter {}, offer {})", job.source(),
+                job.letterPdf() == null ? "NONE" : job.letterPdf().getFileName(),
+                job.offerId() == null ? "not tracked" : job.offerId());
         Page page = browser.context().newPage();
-        page.navigate(offerUrl);
+        page.navigate(job.url());
         page.bringToFront();
         if (!isSuccessFactors(page.url())) {
-            // Stored offers come from alerts (Indeed, Hellowork...): you click their "Postuler" button,
-            // and the filler continues on the jobs.atos.net page it opens (same tab or new tab).
             log.info("SF: this is the {} page. I continue once the company's SuccessFactors page opens.", host(page.url()));
             clickApplyNow(page);
             page = waitForAtosPage(page);
             if (page == null) {
-                log.warn("SF: no SuccessFactors page after {} minutes, stopping.", LOGIN_WAIT_MINUTES);
-                return;
+                log.warn("SF: no SuccessFactors page for offer {}, skipped.", job.offerId());
+                return null;
             }
             page.bringToFront();
             page.waitForLoadState();
         }
-        String atosUrl = page.url();
+        String formUrl = page.url();
 
         if (alreadyApplied(page)) {
-            log.info("SF: you already applied to this offer.");
-            done(offerId, letterId, atosUrl, "SF: already applied");
-            return;
+            log.info("SF: you already applied to offer {}.", job.offerId());
+            done(job.offerId(), null, formUrl, "SF: already applied");
+            return null;
         }
         Locator postuler = page.getByRole(AriaRole.LINK, new Page.GetByRoleOptions().setName("Postuler »"));
         if (postuler.count() > 0) {
             postuler.first().click();
-        } else {
-            log.info("SF: no 'Postuler »' link (already on the form?).");
         }
-
         if (!waitForForm(page)) {
-            log.warn("SF: application form not reached after {} minutes, stopping.", LOGIN_WAIT_MINUTES);
-            return;
+            log.warn("SF: application form not reached for offer {}, skipped.", job.offerId());
+            return null;
         }
         if (alreadyApplied(page)) {
-            log.info("SF: you already applied to this offer.");
-            done(offerId, letterId, atosUrl, "SF: already applied");
-            return;
+            log.info("SF: you already applied to offer {}.", job.offerId());
+            done(job.offerId(), null, formUrl, "SF: already applied");
+            return null;
         }
         page.waitForTimeout(1500);
 
         Page form = page;
         boolean[] letterAttached = {false};
         step("CV", () -> uploadCvIfMissing(form));
-        step("cover letter", () -> letterAttached[0] = replaceLetter(form, letterPdf));
-        step("source", () -> answerSource(form, source));
+        step("cover letter", () -> letterAttached[0] = replaceLetter(form, job.letterPdf()));
+        step("source", () -> answerSource(form, job.source()));
         step("currency", () -> selectIfPresent(form, "Currency", "EUR"));
-        step("salary", () -> fillSalary(form, internship));
+        step("salary", () -> fillSalary(form, job.internship()));
         step("account e-mail", () -> fillAccountEmail(form));
         step("questions", () -> answerQuestions(form));
 
-        if (letterPdf != null && !letterAttached[0]) {
-            log.warn("SF: the cover letter is NOT attached. Attach {} yourself BEFORE clicking Postuler.", letterPdf);
+        if (job.letterPdf() != null && !letterAttached[0]) {
+            log.warn("SF: offer {}: the cover letter is NOT attached. Attach {} yourself BEFORE clicking Postuler.",
+                    job.offerId(), job.letterPdf());
         }
-        log.info("SF: done. Now YOU: check every section and click 'Postuler'.");
-        // The letter is marked SENT only if it was attached by the filler (otherwise you mark it yourself).
-        waitForSubmit(page, offerId, letterAttached[0] ? letterId : null, atosUrl);
+        log.info("SF: offer {} ready in its tab.", job.offerId());
+        return new Filled(job, page, formUrl, letterAttached[0]);
+    }
+
+    /** Watches the ready tabs until each is submitted (marked) or closed (nothing marked). Up to 2 hours. */
+    private void watch(List<Filled> ready) {
+        List<Filled> open = new java.util.ArrayList<>(ready);
+        long deadline = System.currentTimeMillis() + 120 * 60_000L;
+        while (!open.isEmpty() && System.currentTimeMillis() < deadline) {
+            Page ticker = null;
+            for (java.util.Iterator<Filled> it = open.iterator(); it.hasNext(); ) {
+                Filled f = it.next();
+                if (f.page().isClosed()) {
+                    log.info("SF: tab of offer {} closed without confirmation: nothing marked.", f.job().offerId());
+                    it.remove();
+                } else if (f.page().getByText(SUCCESS_TEXT).count() > 0) {
+                    log.info("SF: offer {} sent.", f.job().offerId());
+                    done(f.job().offerId(), f.letterAttached() ? f.job().letterId() : null, f.formUrl(),
+                            "SF: submitted (confirmation page)");
+                    it.remove();
+                } else {
+                    ticker = f.page();
+                }
+            }
+            if (ticker != null) {
+                ticker.waitForTimeout(2000);
+            }
+        }
+        if (!open.isEmpty()) {
+            log.info("SF: stopped watching after 2 hours; not marked: {}", open.stream().map(f -> f.job().offerId()).toList());
+        }
     }
 
     /** One failing step (site changed, slow page) must not stop the others: log it and go on. */
@@ -187,6 +262,57 @@ public class SuccessFactorsFormFiller {
      * Other pages (Indeed, Hellowork): nothing found here, you click their button yourself.
      */
     private static void clickApplyNow(Page page) {
+        String host = host(page.url());
+        if (host != null && host.contains("hellowork.com")) {
+            // Your decision (17/12/2026): the robot clicks Hellowork's button too. ONLY this exact button
+            // (mapped: BUTTON "Postuler sur le site du recruteur"); a looser match opened the photo gallery.
+            // Two elements carry this text (17/12/2026): the top one only scrolls to "#postuler", the one in the
+            // "Finalisez votre candidature" box opens the recruiter's site in a new tab. Try the box one (last)
+            // first, then the others, until a new tab opens.
+            page.waitForLoadState();
+            // The recording shows it as a LINK ("Postuler sur le site du…"); the field map showed a BUTTON too.
+            Locator go = page.locator("button:has-text('Postuler sur le site du recruteur'), "
+                    + "a:has-text('Postuler sur le site du recruteur')").locator("visible=true");
+            // The box button only becomes visible AFTER the top link (#postuler) is clicked (17/12/2026), so the
+            // visible elements are looked up again after each click: up to 3 rounds, last visible one first.
+            int tabs = page.context().pages().size();
+            for (int round = 1; round <= 3; round++) {
+                int n = go.count();
+                if (n == 0) {
+                    break;
+                }
+                try {
+                    Locator el = go.nth(n - 1);
+                    el.scrollIntoViewIfNeeded();
+                    el.click(new Locator.ClickOptions().setTimeout(5000));
+                    page.waitForTimeout(2500);
+                    if (page.context().pages().size() > tabs || !page.url().contains("hellowork.com")) {
+                        log.info("SF: clicked Hellowork's 'Postuler sur le site du recruteur' (round {}).", round);
+                        return;
+                    }
+                } catch (RuntimeException e) {
+                    log.info("SF: Hellowork click round {} failed ({}).", round,
+                            e.getMessage() == null ? "" : e.getMessage().lines().findFirst().orElse(""));
+                }
+            }
+            // Recording of 17/12/2026: when you're NOT logged in to Hellowork, the click shows Hellowork's own
+            // form (Prénom, Nom, Email, CV, CGU box, "Continuer ma candidature") and then an e-mail code
+            // ("Chiffre 1 du code"). That's your login: never automated. Once done, Hellowork opens the
+            // recruiter's site in a new tab and the filler continues there by itself.
+            if (page.getByText("Continuer ma candidature").count() > 0
+                    || page.getByRole(AriaRole.TEXTBOX, new Page.GetByRoleOptions().setName("Chiffre 1 du code")).count() > 0) {
+                log.info("SF: Hellowork wants you to log in (form + e-mail code). Do it in the browser: I wait, "
+                        + "then I continue on the recruiter's site. Log in once and it won't ask again.");
+            } else {
+                log.info("SF: Hellowork didn't open the recruiter's site yet. Click 'Postuler sur le site du recruteur' "
+                        + "in the box yourself; I continue in the new tab.");
+            }
+            return;
+        }
+        if (host == null || !host.startsWith("careers.")) {
+            log.info("SF: on {}, click its apply button yourself; I continue on the company's site.", host);
+            return;
+        }
         try {
             Locator now = page.getByRole(AriaRole.LINK, new Page.GetByRoleOptions().setName("Postuler maintenant"))
                     .or(page.getByText("Postuler maintenant", new Page.GetByTextOptions().setExact(true)))
@@ -213,18 +339,41 @@ public class SuccessFactorsFormFiller {
         return url.contains("successfactors.") || url.contains("jobs.atos.net");
     }
 
-    /** Waits for a SuccessFactors page in any tab of the browser. */
+    /**
+     * Waits for a SuccessFactors page among THIS application's tabs: the start tab, or a tab opened after it
+     * (Hellowork's redirect tab, the company's tab). Tabs left open from earlier applications are ignored.
+     * Safe because only one filler runs at a time (BrowserSession refuses a second one).
+     */
     private Page waitForAtosPage(Page start) {
+        java.util.Set<Page> before = new java.util.HashSet<>(browser.context().pages());
+        before.remove(start);
+        // Company job pages we already clicked "Postuler maintenant" on (one try per tab).
+        java.util.Set<Page> clicked = new java.util.HashSet<>();
+        clicked.add(start);   // the start tab was handled by fill()
         long deadline = System.currentTimeMillis() + LOGIN_WAIT_MINUTES * 60_000L;
         while (System.currentTimeMillis() < deadline) {
+            Page ticker = null;
             for (Page p : browser.context().pages()) {
-                if (!p.isClosed() && isSuccessFactors(p.url())) {
+                if (p.isClosed() || before.contains(p)) {
+                    continue;
+                }
+                if (isSuccessFactors(p.url())) {
                     return p;
                 }
+                // Hellowork's "Postuler sur le site du recruteur" opens a NEW tab, which redirects to the
+                // company's job page (careers.capgemini.com/job/...). Its own "Postuler maintenant" leads to
+                // SuccessFactors: click it once, in that new tab.
+                String host = host(p.url());
+                if (host != null && host.startsWith("careers.") && clicked.size() == 1 && clicked.add(p)) {
+                    log.info("SF: new tab on {}, opening its application form.", host);
+                    p.bringToFront();
+                    p.waitForLoadState();
+                    clickApplyNow(p);
+                }
+                ticker = p;
             }
-            Page ticker = start.isClosed() ? browser.context().pages().stream().filter(p -> !p.isClosed())
-                    .findFirst().orElse(null) : start;
             if (ticker == null) {
+                log.info("SF: this application's tabs were closed: stopping.");
                 return null;
             }
             ticker.waitForTimeout(1000);   // lets Playwright process new-tab events
@@ -670,25 +819,6 @@ public class SuccessFactorsFormFiller {
 
     private static boolean alreadyApplied(Page page) {
         return page.getByText(Pattern.compile("d[ée]j[àa] postul[ée]", Pattern.CASE_INSENSITIVE)).count() > 0;
-    }
-
-    /** Waits for the success page after YOUR click on "Postuler". */
-    private void waitForSubmit(Page page, Long offerId, Long letterId, String offerUrl) {
-        long deadline = System.currentTimeMillis() + SUBMIT_WAIT_MINUTES * 60_000L;
-        while (System.currentTimeMillis() < deadline) {
-            if (page.isClosed()) {
-                log.info("SF: page closed before the confirmation; nothing marked.");
-                return;
-            }
-            if (page.getByText(SUCCESS_TEXT).count() > 0) {
-                log.info("SF: application sent.");
-                done(offerId, letterId, offerUrl, "SF: submitted (confirmation page)");
-                return;
-            }
-            page.waitForTimeout(2000);
-        }
-        log.info("SF: no confirmation after {} minutes; nothing marked. If you submitted: "
-                + "POST /api/offers/{}/applied", SUBMIT_WAIT_MINUTES, offerId);
     }
 
     private void done(Long offerId, Long letterId, String offerUrl, String note) {

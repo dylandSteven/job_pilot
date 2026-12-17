@@ -56,15 +56,34 @@ public class BrowserSession {
         });
     }
 
-    /** Starts a long task (a form filler) on the browser thread and returns at once. */
+    /** True while a form filler runs: one application at a time (17/12/2026: 6 queued fillers mixed their tabs). */
+    private final java.util.concurrent.atomic.AtomicBoolean fillerRunning = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Starts a long task (a form filler) on the browser thread and returns at once.
+     * Refused while another filler is still running: finish (or close the tab of) the current application first.
+     */
     public void runInBackground(Runnable task) {
+        if (!fillerRunning.compareAndSet(false, true)) {
+            throw new FillerBusyException("Another application is still being filled. Finish it (click Postuler) "
+                    + "or close its tab, then start the next one.");
+        }
         browserThread.submit(() -> {
             try {
                 task.run();
             } catch (RuntimeException e) {
                 log.warn("Browser task stopped: {}", e.getMessage());
+            } finally {
+                fillerRunning.set(false);
+                log.info("Filler finished: you can start the next application.");
             }
         });
+    }
+
+    public static class FillerBusyException extends RuntimeException {
+        public FillerBusyException(String message) {
+            super(message);
+        }
     }
 
     /** Runs a task on the browser thread, starting the browser if needed. Used by the site fillers too. */
