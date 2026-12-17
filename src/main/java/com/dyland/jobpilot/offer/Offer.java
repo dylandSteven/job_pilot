@@ -55,6 +55,19 @@ public class Offer {
     @Column(name = "filter_reasons", columnDefinition = "TEXT")
     private String filterReasons;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "application_status", nullable = false, length = 16)
+    private ApplicationStatus applicationStatus = ApplicationStatus.NEW;
+
+    @Column(name = "applied_at")
+    private Instant appliedAt;
+
+    @Column(name = "application_ref")
+    private String applicationRef;
+
+    @Column(name = "application_note", columnDefinition = "TEXT")
+    private String applicationNote;
+
     protected Offer() {
     }
 
@@ -90,9 +103,6 @@ public class Offer {
     public Instant getFetchedAt() { return fetchedAt; }
     public String getDedupKey() { return dedupKey; }
     public String getGmailMessageId() { return gmailMessageId; }
-    public boolean isFilterPassed() { return filterPassed; }
-    public String getFilterReasons() { return filterReasons; }
-
     /** Applies a new rule-filter result. Returns true if the decision or the reasons changed. */
     public boolean applyFilterResult(boolean passed, String reasons) {
         boolean changed = passed != filterPassed || !java.util.Objects.equals(reasons, filterReasons);
@@ -100,4 +110,44 @@ public class Offer {
         this.filterReasons = reasons;
         return changed;
     }
+
+    public boolean isFilterPassed() { return filterPassed; }
+    public String getFilterReasons() { return filterReasons; }
+
+    public ApplicationStatus getApplicationStatus() { return applicationStatus; }
+    public Instant getAppliedAt() { return appliedAt; }
+    public String getApplicationRef() { return applicationRef; }
+    public String getApplicationNote() { return applicationNote; }
+
+    /** Marks the offer applied. Keeps the first application date if it was already applied. */
+    public void markApplied(Instant when, String ref, String note) {
+        if (appliedAt == null) {
+            appliedAt = when;
+        }
+        if (applicationStatus == ApplicationStatus.NEW) {
+            applicationStatus = ApplicationStatus.APPLIED;
+        }
+        if (ref != null && !ref.isBlank()) {
+            applicationRef = truncate(ref, 255);
+        }
+        if (note != null && !note.isBlank()) {
+            applicationNote = note;
+        }
+    }
+
+    /** Later steps: INTERVIEW, OFFER, REJECTED, WITHDRAWN (or back to NEW if marked by mistake). */
+    public void changeStatus(ApplicationStatus status, Instant when, String note) {
+        if (status == ApplicationStatus.NEW) {
+            appliedAt = null;
+            applicationRef = null;
+        } else if (appliedAt == null) {
+            appliedAt = when;
+        }
+        applicationStatus = status;
+        if (note != null && !note.isBlank()) {
+            applicationNote = note;
+        }
+    }
+
+    public boolean isApplied() { return applicationStatus != ApplicationStatus.NEW; }
 }

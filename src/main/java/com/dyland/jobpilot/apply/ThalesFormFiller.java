@@ -4,6 +4,7 @@ import com.microsoft.playwright.FileChooser;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.AriaRole;
+import com.dyland.jobpilot.offer.ApplicationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -11,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -35,27 +37,40 @@ public class ThalesFormFiller {
 
     private static final int MAX_STEPS = 10;
     private static final int HUMAN_WAIT_MINUTES = 10;
+    /** After the review page: how long to wait for you to click Submit before giving up on auto-marking. */
+    private static final int SUBMIT_WAIT_MINUTES = 30;
+    private static final Pattern THALES_REF = Pattern.compile("\\b(R\\d{6,8})\\b");
 
     private final BrowserSession browser;
     private final ApplicantInfo me;
+    private final ApplicationService applications;
 
-    public ThalesFormFiller(BrowserSession browser, ApplicantInfo me) {
+    public ThalesFormFiller(BrowserSession browser, ApplicantInfo me, ApplicationService applications) {
         this.browser = browser;
         this.me = me;
+        this.applications = applications;
     }
 
     /** Starts filling in the background; follow progress in the app log and in the browser window. */
     public void start(String offerUrl, String source) {
+        start(offerUrl, source, null);
+    }
+
+    /**
+     * offerId (optional) = the stored offer: marked APPLIED when you submit (thank-you page)
+     * or when Thales says you already applied. Without it, nothing is marked.
+     */
+    public void start(String offerUrl, String source, Long offerId) {
         if (!offerUrl.contains("thalesgroup.com")) {
             throw new IllegalArgumentException("Not a Thales offer URL: " + offerUrl);
         }
         if (!Files.isReadable(me.cvFile())) {
             throw new IllegalArgumentException("CV not found: " + me.cvFile() + " (set jobpilot.apply.cv-file)");
         }
-        browser.runInBackground(() -> fill(offerUrl, source));
+        browser.runInBackground(() -> fill(offerUrl, source, offerId));
     }
 
-    private void fill(String offerUrl, String source) {
+    private void fill(String offerUrl, String source, Long offerId) {
         log.info("Thales: start (auto-consent {}, AI tool {}, CV {}, email {})", me.autoConsent() ? "ON" : "OFF", me.aiToolConsent(),
                 me.cvFile().getFileName(), me.email().isBlank() ? "NOT SET" : "set");
         Page page = browser.context().newPage();
@@ -71,10 +86,12 @@ public class ThalesFormFiller {
             page.waitForTimeout(2000);   // the form is a single-page app: let the step render
             if (alreadyApplied(page)) {
                 log.info("Thales: you already applied to this offer. Nothing to do.");
+                markApplied(offerId, offerUrl, "Thales: already applied (seen by filler)");
                 return;
             }
             if (isReviewPage(page)) {
                 log.info("Thales: review page reached. Check everything and click Submit yourself.");
+                waitForSubmit(page, offerId, offerUrl);
                 return;
             }
             waitForOverlay(page);
@@ -194,6 +211,46 @@ public class ThalesFormFiller {
      */
     static String englishVersion(String url) {
         return url.replaceFirst("careers\\.thalesgroup\\.com/[a-z]{2}/[a-z]{2}/", "careers.thalesgroup.com/global/en/");
+    }
+
+    /** Waits for the thank-you page after YOUR click on Submit, then marks the offer APPLIED. */
+    private void waitForSubmit(Page page, Long offerId, String offerUrl) {
+        if (offerId == null) {
+            log.info("Thales: no offerId given, so nothing will be marked. After submitting: "
+                    + "POST /api/offers/<id>/applied?ref=...");
+            return;
+        }
+        long deadline = System.currentTimeMillis() + SUBMIT_WAIT_MINUTES * 60_000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (page.isClosed()) {
+                log.info("Thales: page closed before the thank-you page; offer {} not marked.", offerId);
+                return;
+            }
+            String url = page.url();
+            if (url.contains("applythankyou") || url.contains("status=success")) {
+                markApplied(offerId, offerUrl, "Thales: submitted (thank-you page)");
+                return;
+            }
+            if (alreadyApplied(page)) {
+                markApplied(offerId, offerUrl, "Thales: already applied");
+                return;
+            }
+            page.waitForTimeout(2000);
+        }
+        log.info("Thales: no thank-you page after {} minutes; offer {} not marked. If you submitted: "
+                + "POST /api/offers/{}/applied", SUBMIT_WAIT_MINUTES, offerId, offerId);
+    }
+
+    private void markApplied(Long offerId, String offerUrl, String note) {
+        if (offerId == null) {
+            return;
+        }
+        Matcher m = THALES_REF.matcher(offerUrl);
+        try {
+            applications.markApplied(offerId, m.find() ? m.group(1) : null, note);
+        } catch (RuntimeException e) {
+            log.warn("Thales: could not mark offer {} applied: {}", offerId, e.getMessage());
+        }
     }
 
     private static boolean alreadyApplied(Page page) {

@@ -2,6 +2,7 @@ package com.dyland.jobpilot.ingest.gmail;
 
 import com.dyland.jobpilot.config.JobPilotProperties;
 import com.dyland.jobpilot.ingest.MailSource;
+import com.dyland.jobpilot.ingest.ProcessedEmailRepository;
 import com.dyland.jobpilot.ingest.RawEmail;
 import com.google.api.client.auth.oauth2.Credential;
 import com.google.api.client.extensions.java6.auth.oauth2.AuthorizationCodeInstalledApp;
@@ -47,18 +48,58 @@ public class GmailMailSource implements MailSource {
     private static final JsonFactory JSON = GsonFactory.getDefaultInstance();
     private static final String USER = "me";
 
+    /** Pause between two message downloads: Gmail allows ~6000 "units"/min/user, one download costs 5. */
+    private static final long PAUSE_MS = 100;
+    private static final int MAX_TRIES = 5;
+
     private final JobPilotProperties.Gmail config;
+    private final ProcessedEmailRepository processed;
     private volatile Gmail client;
 
-    public GmailMailSource(JobPilotProperties properties) {
+    public GmailMailSource(JobPilotProperties properties, ProcessedEmailRepository processed) {
         this.config = properties.gmail();
+        this.processed = processed;
     }
 
     @Override
     public List<RawEmail> fetchAlerts() {
         try {
+            return fetch();
+        } catch (com.google.api.client.auth.oauth2.TokenResponseException e) {
+            if (e.getDetails() == null || !"invalid_grant".equals(e.getDetails().getError())) {
+                throw new IllegalStateException("Could not read alert emails from Gmail", e);
+            }
+            // The saved login expired or was revoked (Google expires them after 7 days while the OAuth app
+            // is in "Testing"). Forget it and log in again: the browser opens the Google consent page.
+            log.warn("Gmail login expired or revoked: deleting the saved token, a browser window opens to log in again.");
+            forgetSavedLogin();
+            try {
+                return fetch();
+            } catch (IOException | GeneralSecurityException e2) {
+                throw new IllegalStateException("Could not read alert emails from Gmail after a new login", e2);
+            }
+        } catch (IOException | GeneralSecurityException e) {
+            throw new IllegalStateException("Could not read alert emails from Gmail", e);
+        }
+    }
+
+    private void forgetSavedLogin() {
+        synchronized (this) {
+            client = null;
+        }
+        try {
+            // FileDataStoreFactory keeps the credential in this file.
+            Files.deleteIfExists(Path.of(config.tokensDir(), "StoredCredential"));
+        } catch (IOException e) {
+            log.warn("Could not delete the saved Gmail token in {}: {}", config.tokensDir(), e.getMessage());
+        }
+    }
+
+    private List<RawEmail> fetch() throws IOException, GeneralSecurityException {
+        {
             Gmail gmail = client();
             List<RawEmail> emails = new ArrayList<>();
+            int alreadyRead = 0;
             String pageToken = null;
             do {
                 ListMessagesResponse page = gmail.users().messages().list(USER)
@@ -71,16 +112,52 @@ public class GmailMailSource implements MailSource {
                         if (emails.size() >= config.maxMessages()) {
                             break;
                         }
-                        Message full = gmail.users().messages().get(USER, ref.getId()).setFormat("full").execute();
-                        emails.add(toRawEmail(full));
+                        // Already read in an earlier run: don't download it again (saves Gmail quota).
+                        if (processed.existsById(ref.getId())) {
+                            alreadyRead++;
+                            continue;
+                        }
+                        emails.add(toRawEmail(download(gmail, ref.getId())));
                     }
                 }
                 pageToken = page.getNextPageToken();
             } while (pageToken != null && emails.size() < config.maxMessages());
-            log.info("Fetched {} alert emails from Gmail (query: {})", emails.size(), config.query());
+            log.info("Fetched {} new alert emails from Gmail ({} already read, skipped; query: {})",
+                    emails.size(), alreadyRead, config.query());
             return emails;
-        } catch (IOException | GeneralSecurityException e) {
-            throw new IllegalStateException("Could not read alert emails from Gmail", e);
+        }
+    }
+
+    /** Downloads one message; on Gmail's rate limit (403/429) waits 2, 4, 8, 16 s and tries again. */
+    private Message download(Gmail gmail, String id) throws IOException {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                Thread.sleep(PAUSE_MS);
+                return gmail.users().messages().get(USER, id).setFormat("full").execute();
+            } catch (com.google.api.client.googleapis.json.GoogleJsonResponseException e) {
+                boolean rateLimited = e.getStatusCode() == 429
+                        || (e.getStatusCode() == 403 && e.getDetails() != null && e.getDetails().getErrors() != null
+                        && e.getDetails().getErrors().stream().anyMatch(err -> err.getReason() != null
+                        && err.getReason().toLowerCase().contains("ratelimit")));
+                if (!rateLimited || attempt >= MAX_TRIES) {
+                    throw e;
+                }
+                long waitMs = 1000L << attempt;   // 2, 4, 8, 16 s
+                log.warn("Gmail rate limit reached, waiting {} s (attempt {}/{})", waitMs / 1000, attempt, MAX_TRIES);
+                sleep(waitMs);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+        }
+    }
+
+    private static void sleep(long ms) throws IOException {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted", e);
         }
     }
 

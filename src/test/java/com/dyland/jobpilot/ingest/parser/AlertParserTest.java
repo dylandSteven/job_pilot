@@ -122,4 +122,24 @@ public class AlertParserTest {
 
         assertThat(parser.offerUrl(href)).isEqualTo("https://www.linkedin.com/jobs/view/4497991926/");
     }
+
+        /** Real Hellowork alert (scrubbed): links are Base64 tracking links that contain the recipient's email. */
+    @Test
+    void helloworkRealAlert() throws IOException {
+        HelloworkAlertParser parser = new HelloworkAlertParser();
+        RawEmail email = fixture("hellowork-real.html", "Hellowork notifications <notification@emails.hellowork.com>");
+        assertThat(parser.supports(email)).isTrue();
+
+        List<ParsedOffer> offers = parser.parse(email);
+
+        assertThat(offers).hasSize(13);   // 4 matches + 9 "on a pensé à vous"
+        ParsedOffer first = offers.get(0);
+        assertThat(first.title()).contains("Computer Vision 2D - 3D");
+        assertThat(first.company()).isEqualTo("Biotech Dental");
+        assertThat(first.location()).isEqualTo("Labège - 31");
+        assertThat(first.contract()).isEqualTo(ContractType.CDI);
+        assertThat(first.url()).isEqualTo("https://www.hellowork.com/fr-fr/emplois/86078402.html");
+        assertThat(offers).noneMatch(o -> o.url().contains("emails.hellowork.com"));
+        assertThat(offers).anyMatch(o -> o.location() != null && o.location().startsWith("Paris 15e"));
+    }
 }

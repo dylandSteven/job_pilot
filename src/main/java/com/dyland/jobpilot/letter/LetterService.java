@@ -74,7 +74,8 @@ public class LetterService {
         for (Verdict v : verdicts.findByDecisionWithOffer(Decision.APPLY)) {
             Offer o = v.getOffer();
             // isFilterPassed: an offer rejected after a rules change keeps its old verdict, but gets no letter.
-            if (o.isFilterPassed() && !queue.containsKey(o.getId()) && !letters.existsByOfferId(o.getId())) {
+            // isApplied: no letter for an offer you already applied to.
+            if (o.isFilterPassed() && !o.isApplied() && !queue.containsKey(o.getId()) && !letters.existsByOfferId(o.getId())) {
                 queue.put(o.getId(), o);
             }
         }

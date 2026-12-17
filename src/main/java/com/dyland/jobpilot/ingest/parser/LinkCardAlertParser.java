@@ -44,9 +44,10 @@ public abstract class LinkCardAlertParser implements AlertParser {
                     + "se desabonner|unsubscribe|.*\\d+ ?(€|k€|eur).*|"
                     + "ver empleo|ver oferta|mas informacion|postularme|postulate|postular ahora)$");
 
-    /** Unambiguous location markers: a department "(31)", a postcode, or a work-mode tag "(Hybrid)". */
+    /** Unambiguous location markers: a department "(31)" or "City - 31", a postcode, or a work-mode tag "(Hybrid)". */
     private static final Pattern STRONG_LOCATION = Pattern.compile(
-            "\\(\\d{2,3}\\)|\\b\\d{5}\\b|\\((remote|hybrid|hybride|on-site|presentiel|teletravail)\\)");
+            "\\(\\d{2,3}\\)|\\b\\d{5}\\b|\\((remote|hybrid|hybride|on-site|presentiel|teletravail)\\)"
+                    + "|^[\\p{L}\\p{N}' -]+ - (\\d{2}|2a|2b|9[78]\\d)$");   // Hellowork: "Labège - 31", "Paris 15e - 75"
 
     /** Weak hints: a city or region name. Company names can contain them too ("Liebherr-Aerospace Toulouse SAS"). */
     private static final Pattern LOCATION_HINT = Pattern.compile(

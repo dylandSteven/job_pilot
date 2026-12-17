@@ -16,12 +16,19 @@ jobpilot:
   apply:
       auto-consent: true
       ai-tool-consent: agree      # or: disagree
-
+      internship-salary: "1500"
+      answers:
+        work-authorized: "Oui"        # put your answer: "Oui" or "Non"
+        disability: "Non"          # "J'ai un handicap pour lequel…"
+        gender-data-consent: ""    # voluntary: leave empty to skip, or "Oui" (then it also answers Homme)
+        whatsapp: "Oui"            # change to "Oui" if you want WhatsApp contact
+        notifications: true        # ticks the two notification boxes
+        
   rules-file: config/rules.yaml
   profile-file: config/profile.yaml
   gmail:
     # Off by default so the app (and tests) start without Google credentials.
-    enabled: false
+    enabled: true
     # OAuth client downloaded from Google Cloud Console (Desktop app). Never commit it.
     credentials-file: ${user.home}/.jobpilot/credentials.json
     tokens-dir: ${user.home}/.jobpilot/tokens
