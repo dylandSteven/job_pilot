@@ -61,6 +61,7 @@ public class ApplicationService {
         return offers.findByApplicationStatusNotAndCompanyIgnoreCase(ApplicationStatus.NEW, offer.getCompany().trim())
                 .stream()
                 .filter(o -> !o.getId().equals(offer.getId()))
+                .filter(o -> o.getApplicationStatus() != ApplicationStatus.EXPIRED)   // taken down, not applied
                 .filter(o -> normalizeTitle(o.getTitle()).equals(title))
                 .toList();
     }

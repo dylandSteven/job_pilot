@@ -27,15 +27,59 @@ public class ApplyController {
     private final ApplicationService applications;
     private final SuccessFactorsFormFiller atos;
     private final HelloworkFormFiller hellowork;
+    private final com.dyland.jobpilot.letter.LetterRepository letters;
 
     public ApplyController(BrowserSession browser, OfferRepository offers, ThalesFormFiller thales,
-                           ApplicationService applications, SuccessFactorsFormFiller atos, HelloworkFormFiller hellowork) {
+                           ApplicationService applications, SuccessFactorsFormFiller atos, HelloworkFormFiller hellowork,
+                           com.dyland.jobpilot.letter.LetterRepository letters) {
         this.browser = browser;
         this.offers = offers;
         this.thales = thales;
         this.applications = applications;
         this.atos = atos;
         this.hellowork = hellowork;
+        this.letters = letters;
+    }
+
+    /**
+     * Batch: fills the forms of up to {@code limit} offers in tabs, best letters first, then you review and
+     * click Postuler in each tab. Takes offers that are NEW, passed the filter, have an APPROVED letter,
+     * aren't the same job as one you applied to, and whose company uses SuccessFactors (companies=...).
+     */
+    @PostMapping("/successfactors/batch")
+    public Map<String, Object> successFactorsBatch(@RequestParam(defaultValue = "5") int limit,
+                                                   @RequestParam(defaultValue = "capgemini,atos") String companies) {
+        List<String> names = java.util.Arrays.stream(companies.toLowerCase().split(",")).map(String::strip).toList();
+        List<SuccessFactorsFormFiller.Job> jobs = new java.util.ArrayList<>();
+        List<String> skipped = new java.util.ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (com.dyland.jobpilot.letter.Letter l : letters.findByStatusWithOffer(com.dyland.jobpilot.letter.LetterStatus.APPROVED)) {
+            Offer o = l.getOffer();
+            String company = o.getCompany() == null ? "" : o.getCompany().toLowerCase();
+            if (jobs.size() >= limit || !seen.add(o.getId()) || o.isApplied() || !o.isFilterPassed()
+                    || names.stream().noneMatch(company::contains)) {
+                continue;
+            }
+            if (!applications.sameJobAlreadyApplied(o).isEmpty()) {
+                skipped.add(o.getId() + " (same job already applied)");
+                continue;
+            }
+            if (o.getUrl().contains("linkedin.com")) {
+                skipped.add(o.getId() + " (LinkedIn offer: open it yourself)");
+                continue;
+            }
+            boolean internship = o.getContract() == com.dyland.jobpilot.offer.ContractType.STAGE
+                    || o.getTitle().toLowerCase().matches(".*\\b(stage|stagiaire|intern|internship)\\b.*");
+            String source = o.getSource().name().replace("_ALERT", "").toLowerCase();
+            jobs.add(atos.prepare(o.getUrl(), source, o.getId(), l.getId(), internship));
+        }
+        if (jobs.isEmpty()) {
+            return Map.of("status", "nothing to fill: no NEW offer with an APPROVED letter for " + names, "skipped", skipped);
+        }
+        atos.startBatch(jobs);
+        return Map.of("status", "filling " + jobs.size() + " forms in tabs; when the log says 'forms ready', review each "
+                + "tab and click Postuler", "offers", jobs.stream().map(SuccessFactorsFormFiller.Job::offerId).toList(),
+                "skipped", skipped);
     }
 
     /** Fills the Hellowork form of a stored Hellowork offer; you tick the CGU box and click Continuer. */
@@ -76,6 +120,7 @@ public class ApplyController {
         if (target == null) {
             throw new IllegalArgumentException("Give offerId (stored offer) or url (a jobs.atos.net page)");
         }
+        refuseLinkedIn(target);
         atos.start(target, src == null ? "atos" : src, offerId, letterId, internship);
         return Map.of("status", "filling started: log in if asked, fill the salary, check, then click Postuler yourself");
     }
@@ -99,6 +144,7 @@ public class ApplyController {
     /** Opens any URL, e.g. to log in once: POST /api/apply/open?url=https://careers.thalesgroup.com */
     @PostMapping("/open")
     public Map<String, String> open(@RequestParam String url) {
+        refuseLinkedIn(url);
         return Map.of("opened", browser.open(url));
     }
 
@@ -107,7 +153,38 @@ public class ApplyController {
     public Map<String, String> openOffer(@PathVariable Long offerId, @RequestParam(defaultValue = "false") boolean force) {
         Offer offer = offers.findById(offerId).orElseThrow(() -> new NoSuchElementException("No offer " + offerId));
         checkNotApplied(offer, force);
+        refuseLinkedIn(offer.getUrl());
         return Map.of("opened", browser.open(offer.getUrl()));
+    }
+
+    /**
+     * Guardrail (plan): no LinkedIn automation. A LinkedIn offer is never opened in the JobPilot browser:
+     * open it in your own browser, follow "Apply" to the company's site, and pass THAT address as url=.
+     */
+    static void refuseLinkedIn(String url) {
+        if (url != null && url.contains("linkedin.com")) {
+            // Not automated, but not a dead end either: open it in YOUR normal browser (like clicking the link).
+            try {
+                ManualApplyController.openInYourBrowser(url);
+            } catch (java.io.IOException e) {
+                // shown in the message below
+            }
+            throw new LinkedInOfferException("LinkedIn offer: opened in YOUR browser (JobPilot never automates LinkedIn): "
+                    + url + "\nClick Apply there. If it sends you to Capgemini/Atos (SuccessFactors), run the filler with "
+                    + "url=<that page's address>; otherwise apply there and click 'Applied ✓' on http://localhost:8080/apply.html");
+        }
+    }
+
+    static class LinkedInOfferException extends RuntimeException {
+        LinkedInOfferException(String message) {
+            super(message);
+        }
+    }
+
+    @ExceptionHandler(LinkedInOfferException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public String linkedIn(LinkedInOfferException e) {
+        return e.getMessage() + "\n";
     }
 
     /** Refuses to open an offer you already applied to (also the same job seen in another alert). */

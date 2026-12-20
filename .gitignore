@@ -12,4 +12,8 @@ email-dumps/
 config/profile.yaml
 
 letters/
-atos.txt
+atos.txt.env
+config/profile.yaml
+letters/
+tokens/
+*.pdf

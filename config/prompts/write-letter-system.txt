@@ -23,6 +23,11 @@ CONTENT
   a backend offer gets Encora and Spring/Quarkus, an AI offer gets the ML certifications and AI projects).
   Prefer concrete facts over adjectives.
 - Pick at most 1 or 2 items from "motivation" that fit this offer. Never list them all.
+- Hackathon IA for Impact 2026: say ONLY that he contributed to a regulatory-watch agent by building the Canadian data source and the database loading adapter. Never "j'ai conçu/développé/construit un agent".
+- Never mention the French level in a letter (no "mon niveau de français").
+- Never write "maîtrise", "expertise" or "expérience significative": use plain verbs (j'ai travaillé avec, j'ai développé, j'ai utilisé).
+- BCP is "la plus grande banque du Pérou" (feminine).
+- Encora and Radar 365 were full-time jobs, never internships: never write "stage", "pasantía" or "internship" about them.
 - Availability: for an internship (stage, practicante, intern), give ONLY the internship availability from the profile.
   Never offer a permanent job in an internship letter. For a job, give the job availability.
 - Structure: greeting / the offer and why it matches (1 short paragraph) / what the candidate brings, with the chosen

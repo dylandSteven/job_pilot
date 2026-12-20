@@ -70,7 +70,11 @@ exclude-keywords:
   - no remuneradas
   - no remunerados
   - sin remuneración
-
+  - nationalité française
+  - nationalite francaise
+  - habilitation secret défense
+  - habilitable
+  - secret défense
 # Company (or text) blocklist: training schools that post fake "alternance" offers, etc.
 blocked-companies:
   - iscod

@@ -78,6 +78,40 @@ public class LetterController {
     }
 
     /** Call it after YOU sent the application. */
+    /**
+     * Approves every DRAFT letter of a NEW offer that has NO LetterLint warning. Letters with warnings stay DRAFT
+     * for you to fix (PUT /{id}/text) and approve one by one. LetterLint only knows the problems seen so far:
+     * a clean letter can still say something untrue, so skim them anyway.
+     */
+    @PostMapping("/approve-clean")
+    @org.springframework.transaction.annotation.Transactional
+    public java.util.Map<String, Object> approveClean() {
+        List<Long> approved = new java.util.ArrayList<>();
+        java.util.Map<Long, List<String>> kept = new java.util.LinkedHashMap<>();
+        for (Letter l : letters.findByStatusWithOffer(LetterStatus.DRAFT)) {
+            if (l.getOffer().isApplied()) {
+                continue;
+            }
+            List<String> warnings = LetterLint.check(l.getBody());
+            if (warnings.isEmpty()) {
+                l.approve();
+                approved.add(l.getId());
+            } else {
+                kept.put(l.getId(), warnings);
+            }
+        }
+        return java.util.Map.of("approved", approved, "keptAsDraftWithWarnings", kept);
+    }
+
+    /** Writes the letter as a PDF (to attach by hand on sites JobPilot doesn't fill) and returns its path. */
+    @PostMapping("/{id}/pdf")
+    public java.util.Map<String, String> pdf(@PathVariable Long id,
+            @org.springframework.beans.factory.annotation.Value("${jobpilot.apply.letter-dir:${user.home}/.jobpilot/letters}") String dir)
+            throws java.io.IOException {
+        Letter l = letters.findByIdWithOffer(id).orElseThrow(() -> new NoSuchElementException("No letter " + id));
+        return java.util.Map.of("pdf", LetterPdf.write(l, java.nio.file.Path.of(dir)).toString());
+    }
+
     @PostMapping("/{id}/sent")
     @Transactional
     public LetterDto sent(@PathVariable Long id) {

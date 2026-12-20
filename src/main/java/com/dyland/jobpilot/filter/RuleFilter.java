@@ -24,7 +24,9 @@ public class RuleFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RuleFilter.class);
 
-    private static final Pattern FRENCH_DEPARTMENT_OR_POSTCODE = Pattern.compile("\\((0[1-9]|[1-8]\\d|9[0-5]|2a|2b)\\)|\\b(0[1-9]|[1-8]\\d|9[0-5])\\d{3}\\b");
+    private static final Pattern FRENCH_DEPARTMENT_OR_POSTCODE = Pattern.compile("\\((0[1-9]|[1-8]\\d|9[0-5]|2a|2b)\\)|\\b(0[1-9]|[1-8]\\d|9[0-5])\\d{3}\\b"
+            // Hellowork writes "Boulogne-Billancourt - 92" (20/12/2026: 17 Paris-area offers were not seen as France)
+            + "|\\s-\\s(0[1-9]|[1-8]\\d|9[0-5]|2a|2b)\\s*$");
 
     /** Words showing the job can be done remotely ("Peru (Remote)", "Lima (remoto)"). Hybrid is not remote. */
     private static final List<String> REMOTE_MARKERS = List.of("remote", "remoto", "teletrabajo", "100% remoto", "full remote");

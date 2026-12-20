@@ -56,6 +56,20 @@ public class BrowserSession {
         });
     }
 
+    /**
+     * Quiet mode was tried on 20/12/2026 and REVERTED: Chrome pauses tabs that aren't in front (no animation frames),
+     * and Playwright's clicks wait for animation frames, so clicks in background tabs never happened (the Capgemini
+     * "Postuler" menu stayed closed). A tab being filled must be in front. Kept as a no-op so callers don't change.
+     */
+    public void setQuiet(boolean quiet) {
+        // intentionally ignored, see above
+    }
+
+    /** Brings the tab being filled to the front: needed for clicks to work. */
+    public void front(com.microsoft.playwright.Page page) {
+        page.bringToFront();
+    }
+
     /** True while a form filler runs: one application at a time (17/12/2026: 6 queued fillers mixed their tabs). */
     private final java.util.concurrent.atomic.AtomicBoolean fillerRunning = new java.util.concurrent.atomic.AtomicBoolean();
 

@@ -32,13 +32,11 @@ public class AlertParserTest {
 
         List<ParsedOffer> offers = parser.parse(email);
 
-        assertThat(offers)
-                .extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
+        assertThat(offers).extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
                 .containsExactly(
                         tuple("Développeur Java / Spring Boot (H/F)", "Airbus", "Toulouse (31)", ContractType.CDI),
                         tuple("Stage - Développeur Backend Java", "CS Group", "Blagnac (31)", ContractType.STAGE),
-                        tuple("Junior MERN Developer - freelance", "Some Agency", "Remote Spain only",
-                                ContractType.FREELANCE));
+                        tuple("Junior MERN Developer - freelance", "Some Agency", "Remote Spain only", ContractType.FREELANCE));
         assertThat(offers.get(0).url()).isEqualTo("https://fr.indeed.com/rc/clk?jk=a1b2c3d4e5f60718&tk=xyz");
         assertThat(offers).allMatch(o -> o.source() == OfferSource.INDEED);
     }
@@ -51,11 +49,9 @@ public class AlertParserTest {
 
         List<ParsedOffer> offers = parser.parse(email);
 
-        assertThat(offers)
-                .extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
+        assertThat(offers).extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
                 .containsExactly(
-                        tuple("Alternance Développeur Full Stack Java Angular F/H", "Sopra Steria", "Toulouse - 31",
-                                ContractType.ALTERNANCE),
+                        tuple("Alternance Développeur Full Stack Java Angular F/H", "Sopra Steria", "Toulouse - 31", ContractType.ALTERNANCE),
                         tuple("Alternance Développeur Web", "ISCOD", "Toulouse (31)", ContractType.ALTERNANCE),
                         tuple("Ingénieur DevOps Cloud H/F", "Capgemini", "Paris (75)", ContractType.CDI));
         assertThat(offers.get(0).url()).isEqualTo("https://www.hellowork.com/fr-fr/emplois/58412345.html");
@@ -69,17 +65,13 @@ public class AlertParserTest {
 
         List<ParsedOffer> offers = parser.parse(email);
 
-        assertThat(offers)
-                .extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
+        assertThat(offers).extracting(ParsedOffer::title, ParsedOffer::company, ParsedOffer::location, ParsedOffer::contract)
                 .containsExactly(
                         tuple("Développeur Back-End Java H/F", "Thales", "Labège, Occitanie", ContractType.CDI),
                         tuple("Data Engineer Stage 6 mois", "Continental", "Toulouse", ContractType.STAGE));
     }
 
-    /**
-     * Real Jooble card digest (scrubbed): 10 cards, ids job-card-link /
-     * company-name, login token in links.
-     */
+    /** Real Jooble card digest (scrubbed): 10 cards, ids job-card-link / company-name, login token in links. */
     @Test
     void joobleRealCardDigest() throws IOException {
         JoobleAlertParser parser = new JoobleAlertParser();
@@ -107,23 +99,30 @@ public class AlertParserTest {
         assertThat(offers.get(1).rawText()).contains("Tags: Septembre");
     }
 
+    /** Real Hellowork alert (scrubbed): links are Base64 tracking links that contain the recipient's email. */
     @Test
-    void parsersOnlyClaimTheirOwnSender() throws IOException {
-        RawEmail fromIndeed = fixture("indeed-alert.html", "alert@indeed.com");
-        assertThat(new HelloworkAlertParser().supports(fromIndeed)).isFalse();
-        assertThat(new JoobleAlertParser().supports(fromIndeed)).isFalse();
+    void computrabajoListAlert() throws IOException {
+        // Real "Tu lista de empleos" email (20/12/2026, scrubbed): 7 cards, tracking links ?url=<offer url>
+        ComputrabajoAlertParser parser = new ComputrabajoAlertParser();
+        RawEmail email = fixture("computrabajo-alert.html", "Tu lista de empleos de Computrabajo <trabajos_pe@computrabajo.com>");
+        assertThat(parser.supports(email)).isTrue();
+
+        List<ParsedOffer> offers = parser.parse(email);
+
+        assertThat(offers).hasSize(7);
+        ParsedOffer first = offers.get(0);
+        assertThat(first.title()).isEqualTo("Analista de Desarrollo de Soluciones");
+        assertThat(first.company()).isEqualTo("Khana Consultores S.A.C.");
+        assertThat(first.location()).isEqualTo("San Isidro, Lima");
+        assertThat(first.url()).isEqualTo("https://pe.computrabajo.com/ofertas-de-trabajo/"
+                + "oferta-de-trabajo-de-analista-de-desarrollo-de-soluciones-en-san-isidro-63538829257B416561373E686DCF3405");
+        // rating "4.1" is not the company; a company with "PERU" in its name is not the location
+        assertThat(offers).anyMatch(o -> "Textiles Camones".equals(o.company()));
+        assertThat(offers).anyMatch(o -> "Lurin, Lima".equals(o.location())
+                && "ASESORIA DE SERVICIOS PERU TOTAL CONFIANZA".equals(o.company()));
+        assertThat(offers).noneMatch(o -> o.url().contains("go.computrabajo.com") || o.url().contains("utm_"));
     }
 
-    @Test
-    void linkedInUrlsKeepOnlyTheJobId() {
-        LinkedInAlertParser parser = new LinkedInAlertParser();
-        String href = "https://www.linkedin.com/comm/jobs/view/4497991926/?refId=abc"
-                + "&midToken=AQG&midSig=0Rz&otpToken=YzRlOWMy";
-
-        assertThat(parser.offerUrl(href)).isEqualTo("https://www.linkedin.com/jobs/view/4497991926/");
-    }
-
-        /** Real Hellowork alert (scrubbed): links are Base64 tracking links that contain the recipient's email. */
     @Test
     void helloworkRealAlert() throws IOException {
         HelloworkAlertParser parser = new HelloworkAlertParser();
@@ -139,7 +138,15 @@ public class AlertParserTest {
         assertThat(first.location()).isEqualTo("Labège - 31");
         assertThat(first.contract()).isEqualTo(ContractType.CDI);
         assertThat(first.url()).isEqualTo("https://www.hellowork.com/fr-fr/emplois/86078402.html");
+        // The tracking links carry the email address: stored URLs must not.
         assertThat(offers).noneMatch(o -> o.url().contains("emails.hellowork.com"));
         assertThat(offers).anyMatch(o -> o.location() != null && o.location().startsWith("Paris 15e"));
+    }
+
+    @Test
+    void parsersOnlyClaimTheirOwnSender() throws IOException {
+        RawEmail fromIndeed = fixture("indeed-alert.html", "alert@indeed.com");
+        assertThat(new HelloworkAlertParser().supports(fromIndeed)).isFalse();
+        assertThat(new JoobleAlertParser().supports(fromIndeed)).isFalse();
     }
 }

@@ -16,7 +16,8 @@ public final class LetterLint {
     /** Overstated verbs: they turn "worked on" into "mastered" or "managed". */
     private static final List<String> OVERSTATEMENTS = List.of(
             // French
-            "maitriser", "je maitrise", "ma maitrise de", "j'ai gere", "gere des projets", "expert", "experte", "expertise pointue",
+            "maitriser", "maitrise", "maitrisant", "j'ai gere", "gere des projets", "gerer des deploiements", "expert", "experte",
+            "expertise", "mon expertise", "experience significative",
             // Spanish
             "dominar", "domino", "gestione", "experto", "experta",
             // English
@@ -32,7 +33,17 @@ public final class LetterLint {
     /** Things that must never be in a letter for this candidate. */
     private static final List<String> FALSE_CLAIMS = List.of(
             "francais courant", "parle couramment", "bilingue francais",   // French is A2
-            "reubicarme", "mudarme a peru", "relocate to peru");           // not moving back to Peru
+            "reubicarme", "mudarme a peru", "relocate to peru",            // not moving back to Peru
+            // Encora and Radar 365 were jobs, never internships
+            "stage chez encora", "stage recent chez encora", "stage chez radar", "pasantia en encora",
+            "practicas en encora", "internship at encora",
+            // Hackathon IA for Impact: he built the Canadian data source and the DB loading adapter, not the agent
+            "concu un agent", "j'ai concu un agent", "developpant un agent", "construit un agent", "ainsi qu'un agent",
+            "disene un agente", "built an agent", "designed an agent",
+            // never volunteer the French level in a letter
+            "niveau de francais", "francais est a2", "nivel de frances",
+            // grammar seen in letters of 14/12/2026
+            "le plus grand banque", "du plus grand banque", "pour cette formation");
 
     private LetterLint() {
     }

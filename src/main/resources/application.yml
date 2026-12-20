@@ -33,7 +33,7 @@ jobpilot:
     credentials-file: ${user.home}/.jobpilot/credentials.json
     tokens-dir: ${user.home}/.jobpilot/tokens
     # Gmail search syntax. Narrow it with a label once you set up a filter (e.g. label:job-alerts).
-    query: "from:(hellowork.com OR indeed.com OR jooble.org OR jobalerts-noreply@linkedin.com) newer_than:7d"
+    query: "from:(hellowork.com OR indeed.com OR jooble.org OR jobalerts-noreply@linkedin.com OR computrabajo.com) newer_than:7d"
     max-messages: 100
     # When set, raw alert HTML is written here so you can turn real emails into test fixtures.
     dump-dir: email-dumps

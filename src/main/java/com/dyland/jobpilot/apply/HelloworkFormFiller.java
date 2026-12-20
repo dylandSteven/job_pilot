@@ -74,12 +74,84 @@ public class HelloworkFormFiller {
     }
 
     private void fill(String offerUrl, Long offerId, Long letterId, String message) {
+        ReadyForm f = fillReady(offerUrl, offerId, letterId, message);
+        if (f != null) {
+            waitForResult(f.page(), offerId, letterSetFor(f) ? letterId : null);
+        }
+    }
+
+    private final java.util.Map<Page, Boolean> letterSet = new java.util.WeakHashMap<>();
+
+    private boolean letterSetFor(ReadyForm f) {
+        return Boolean.TRUE.equals(letterSet.get(f.page()));
+    }
+
+    /** Checks the letter (approved) and returns the text for the message box. Throws before anything opens. */
+    public String prepareMessage(Long letterId) {
+        if (letterId == null) {
+            return null;
+        }
+        Letter letter = letters.findByIdWithOffer(letterId)
+                .orElseThrow(() -> new IllegalArgumentException("No letter " + letterId));
+        if (letter.getStatus() != LetterStatus.APPROVED) {
+            throw new IllegalArgumentException("Letter " + letterId + " is " + letter.getStatus() + ", not APPROVED");
+        }
+        return asMessage(letter.getBody());
+    }
+
+    /**
+     * 20/12/2026 (Mon Campus): for an offer you already applied to, Hellowork shows the toast "Vous avez déjà postulé
+     * à cette offre" and sends you to the SEARCH page (/emploi/recherche.html) instead of the form, sometimes only
+     * after the click on Postuler. Then the offer is marked APPLIED in JobPilot and the tab closed.
+     */
+    private boolean alreadyAppliedHere(Page page, Long offerId) {
+        boolean toast = page.getByText("Vous avez déjà postulé").count() > 0;
+        boolean sentToSearch = page.url().contains("/emploi/recherche");
+        if (!toast && !sentToSearch) {
+            return false;
+        }
+        log.info("Hellowork: offer {} already applied on Hellowork ({}): marked APPLIED, tab closed.", offerId,
+                toast ? "toast" : "redirected to search");
+        if (offerId != null) {
+            applications.markApplied(offerId, null, "Hellowork says already applied");
+        }
+        page.close();
+        return true;
+    }
+
+    /** True when Hellowork shows its "sent" page (20/12/2026: /bounce/skills?origin=ResponseOffer). */
+    static boolean isSentPage(Page page) {
+        return page.url().contains("/bounce/") || page.url().contains("origin=ResponseOffer")
+                || page.getByText(SENT).count() > 0;
+    }
+
+    /** Thrown by fillReady when the offer has no Hellowork form and goes to the company's site. */
+    public static class RecruiterSite extends RuntimeException {
+        RecruiterSite() {
+            super("applies on the recruiter's site", null, false, false);
+        }
+    }
+
+    /** Fills the Hellowork form in a new tab and returns it, ready for your click (does not wait). */
+    public ReadyForm fillReady(String offerUrl, Long offerId, Long letterId, String message) {
         log.info("Hellowork: start (offer {}, letter {})", offerId, letterId == null ? "NONE" : letterId);
         Page page = browser.context().newPage();
         page.navigate(offerUrl.replaceAll("#.*$", "") + "#postuler");
-        page.bringToFront();
+        browser.front(page);
         page.waitForTimeout(2000);
 
+        if (alreadyAppliedHere(page, offerId)) {
+            return null;
+        }
+        if (ExpiredOffer.says(page)) {
+            log.info("Hellowork: offer {} is no longer available: marked EXPIRED, tab closed.", offerId);
+            if (offerId != null) {
+                applications.changeStatus(offerId, com.dyland.jobpilot.offer.ApplicationStatus.EXPIRED,
+                        "Hellowork: offer no longer available");
+            }
+            page.close();
+            return null;
+        }
         Locator firstName = page.getByPlaceholder("Votre prénom");
         if (firstName.count() == 0 || !firstName.first().isVisible()) {
             Locator postuler = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName(Pattern.compile("^Postuler")))
@@ -88,11 +160,25 @@ public class HelloworkFormFiller {
             if (visible.count() > 0) {
                 try {
                     visible.first().click(new Locator.ClickOptions().setTimeout(5000));
-                    page.waitForTimeout(1500);
+                    page.waitForTimeout(2500);
+                    if (alreadyAppliedHere(page, offerId)) {
+                        return null;
+                    }
                 } catch (RuntimeException e) {
                     log.info("Hellowork: couldn't click 'Postuler', click it yourself.");
                 }
             }
+        }
+        // 20/12/2026 (Generali): no Hellowork form at all, only the box "Finalisez votre candidature sur le site du
+        // recruteur". That application happens on the company's site: hand it to the SuccessFactors filler.
+        if (page.getByPlaceholder("Votre prénom").count() == 0
+                && page.getByText("Personnaliser mon message au recruteur").count() == 0
+                && page.locator("button:has-text('Postuler sur le site du recruteur'), "
+                        + "a:has-text('Postuler sur le site du recruteur')").count() > 0) {
+            log.info("Hellowork: offer {} continues on the recruiter's site: handing it to the SuccessFactors filler.",
+                    offerId);
+            page.close();
+            throw new RecruiterSite();
         }
         boolean signedIn = firstName.count() == 0;
         if (signedIn) {
@@ -114,7 +200,21 @@ public class HelloworkFormFiller {
             log.warn("Hellowork: the letter is NOT in the message box. Paste it yourself: "
                     + "curl -s http://localhost:8080/api/letters/{}/text | pbcopy", letterId);
         }
-        waitForResult(page, offerId, messageSet[0] ? letterId : null);
+        letterSet.put(page, messageSet[0]);
+        Long sentLetter = messageSet[0] ? letterId : null;
+        return new ReadyForm(offerId, "Hellowork", page, HelloworkFormFiller::isSentPage, () -> {
+            if (offerId != null) {
+                applications.markApplied(offerId, null, "Hellowork: sent (confirmation page)");
+            }
+            if (sentLetter != null) {
+                letters.findByIdWithOffer(sentLetter).ifPresent(l -> {
+                    if (l.getStatus() == LetterStatus.APPROVED) {
+                        l.markSent();
+                        letters.save(l);
+                    }
+                });
+            }
+        });
     }
 
     private static void step(String name, Runnable action) {
@@ -193,7 +293,10 @@ public class HelloworkFormFiller {
                         page.url().replaceAll("^https?://([^/]+).*", "$1"), offerId);
                 return;
             }
-            if (page.getByText(SENT).count() > 0) {
+            // Seen 20/12/2026 (AG2R): after sending, Hellowork goes to /fr-fr/bounce/skills?origin=ResponseOffer
+            // ("Enrichissez votre profil") with a green confirmation toast.
+            boolean sentPage = page.url().contains("/bounce/") || page.url().contains("origin=ResponseOffer");
+            if (sentPage || page.getByText(SENT).count() > 0) {
                 log.info("Hellowork: application sent (page: {}).", page.url());
                 if (offerId != null) {
                     applications.markApplied(offerId, null, "Hellowork: sent (confirmation page)");
@@ -207,7 +310,12 @@ public class HelloworkFormFiller {
                 }
                 return;
             }
-            page.waitForTimeout(2000);
+            try {
+                page.waitForTimeout(2000);
+            } catch (RuntimeException e) {
+                log.info("Hellowork: tab closed; offer {} not marked.", offerId);
+                return;
+            }
         }
         log.info("Hellowork: no confirmation recognised after {} minutes (started on {}). If you sent it: "
                 + "POST /api/offers/{}/applied — and tell me the confirmation text.", WAIT_MINUTES, start, offerId);

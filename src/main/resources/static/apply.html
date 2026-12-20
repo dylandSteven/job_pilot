@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>JobPilot — apply queue</title>
+<style>
+  body { font: 14px/1.4 -apple-system, system-ui, sans-serif; margin: 24px; color: #222; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.hint { color: #666; margin: 0 0 16px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eee; vertical-align: top; }
+  th { font-size: 12px; text-transform: uppercase; color: #888; }
+  .tag { font-size: 11px; padding: 2px 6px; border-radius: 4px; background: #eef; }
+  .tag.MANUAL { background: #fde8d8; } .tag.SUCCESSFACTORS { background: #dff3e4; }
+  .tag.HELLOWORK { background: #ece4ff; } .tag.THALES { background: #e0efff; }
+  button { font: inherit; padding: 4px 10px; margin: 2px; border: 1px solid #ccc; border-radius: 6px; background: #fff; cursor: pointer; }
+  button.ok { border-color: #2e7d32; color: #2e7d32; } button.skip { color: #999; }
+  tr.done td { opacity: .35; }
+  #msg { position: fixed; bottom: 16px; right: 16px; background: #222; color: #fff; padding: 8px 12px; border-radius: 6px; display: none; max-width: 420px; }
+  .dup { color: #c62828; font-size: 12px; }
+</style>
+</head>
+<body>
+<h1>Apply queue</h1>
+<p class="hint">Offers with an approved letter, not applied yet. <b>Fill</b> = the bot fills the form (you check and submit).
+<b>Open</b> = opens it in your normal browser, writes the letter PDF and copies the letter text. Then <b>Applied ✓</b>, <b>Skip</b>, or <b>Expired</b> (offer taken down).</p>
+<p><button id="batch">Fill all (up to 5)</button> <button id="stop">Stop batch</button> <small>fills every Hellowork / SuccessFactors row, each in its own tab; then you check and submit each tab.</small></p>
+<table>
+  <thead><tr><th>Offer</th><th>Score</th><th>Company</th><th>Title</th><th>Site</th><th></th></tr></thead>
+  <tbody id="rows"><tr><td colspan="6">Loading…</td></tr></tbody>
+</table>
+<div id="msg"></div>
+<script>
+const show = t => { const m = document.getElementById('msg'); m.textContent = t; m.style.display = 'block'; setTimeout(() => m.style.display = 'none', 6000); };
+const post = async (url, body) => {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body || '' });
+  const t = await r.text(); if (!r.ok) throw new Error(t); return t;
+};
+const fillUrl = { SUCCESSFACTORS: '/api/apply/successfactors', HELLOWORK: '/api/apply/hellowork' };
+async function load() {
+  const rows = await (await fetch('/api/apply/queue')).json();
+  const tb = document.getElementById('rows');
+  tb.innerHTML = rows.length ? '' : '<tr><td colspan="6">Nothing to apply to. 🎉</td></tr>';
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+    tr.innerHTML = `<td>${r.offerId}</td><td><b>${r.score}</b></td><td>${esc(r.company)}</td>
+      <td>${esc(r.title)}<br><small>${esc(r.location)} · ${r.source}</small>
+      ${r.sameJobApplied ? '<div class="dup">looks like a job you already applied to</div>' : ''}</td>
+      <td><span class="tag ${r.how}">${r.how}</span></td><td></td>`;
+    const cell = tr.lastElementChild;
+    const btn = (label, cls, fn) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls;
+      b.onclick = async () => { try { show(await fn()); } catch (e) { show('⚠ ' + e.message); } }; cell.appendChild(b); };
+    const ids = `offerId=${r.offerId}&letterId=${r.letterId}`;
+    if (fillUrl[r.how]) btn('Fill', '', () => post(fillUrl[r.how], ids));
+    btn('Open', '', () => post(`/api/apply/manual/${r.offerId}?letterId=${r.letterId}`));
+    btn('Applied ✓', 'ok', async () => {
+      await post(`/api/offers/${r.offerId}/applied`, 'note=' + encodeURIComponent('marked from apply page'));
+      await post(`/api/letters/${r.letterId}/sent`).catch(() => {});
+      tr.className = 'done'; return `Offer ${r.offerId} marked APPLIED, letter ${r.letterId} SENT`;
+    });
+    btn('Skip', 'skip', async () => {
+      await post(`/api/offers/${r.offerId}/status?value=WITHDRAWN`, 'note=' + encodeURIComponent('skipped from apply page'));
+      tr.className = 'done'; return `Offer ${r.offerId} skipped`;
+    });
+    btn('Expired', 'skip', async () => {
+      await post(`/api/offers/${r.offerId}/status?value=EXPIRED`, 'note=' + encodeURIComponent('expired, from apply page'));
+      tr.className = 'done'; return `Offer ${r.offerId} marked EXPIRED`;
+    });
+    tb.appendChild(tr);
+  }
+}
+document.getElementById('batch').onclick = async () => {
+  try { const r = JSON.parse(await post('/api/apply/batch?limit=5'));
+        show('Filling: ' + (r.filling.join(', ') || 'none') + (r.skipped.length ? ' — skipped: ' + r.skipped.join('; ') : ''));
+  } catch (e) { show('⚠ ' + e.message); }
+};
+document.getElementById('stop').onclick = async () => {
+  try { show(JSON.parse(await post('/api/apply/batch/stop')).status); } catch (e) { show('⚠ ' + e.message); }
+};
+load();
+</script>
+</body>
+</html>

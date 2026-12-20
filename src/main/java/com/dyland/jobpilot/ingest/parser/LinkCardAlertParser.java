@@ -42,7 +42,9 @@ public abstract class LinkCardAlertParser implements AlertParser {
                     + "nouveau|new|sponsorise|sponsored|easily apply|candidature simplifiee|repondre rapidement|"
                     + "il y a .*|publie .*|posted .*|\\d+ (jours?|days?|heures?|hours?) ago|"
                     + "se desabonner|unsubscribe|.*\\d+ ?(€|k€|eur).*|"
-                    + "ver empleo|ver oferta|mas informacion|postularme|postulate|postular ahora)$");
+                    + "ver empleo|ver oferta|mas informacion|postularme|postulate|postular ahora|"
+                    // Computrabajo (20/12/2026): company rating "4.1", "Hace 2 dias (actualizada)", "Ayer", salary
+                    + "\\d[.,]\\d|hace \\d+ .*|ayer.*|hoy.*|s/\\.? ?[\\d.,]+.*)$");
 
     /** Unambiguous location markers: a department "(31)" or "City - 31", a postcode, or a work-mode tag "(Hybrid)". */
     private static final Pattern STRONG_LOCATION = Pattern.compile(
@@ -136,17 +138,27 @@ public abstract class LinkCardAlertParser implements AlertParser {
         }
 
         // Prefer a line with a postcode or "(31)" over a line that merely contains a city name.
-        String location = rest.stream().filter(LinkCardAlertParser::isStrongLocation).findFirst()
-                .orElseGet(() -> rest.stream().filter(LinkCardAlertParser::looksLikeLocation).findFirst().orElse(null));
+        String location = pickLocation(rest).orElse(null);
         String company = rest.stream()
                 .filter(l -> !l.equals(location))
                 .filter(l -> ContractDetector.detect(l) == ContractType.UNKNOWN)
-                .findFirst().orElse(null);
+                .findFirst().map(this::cleanCompany).orElse(null);
 
         String rawText = String.join("\n", cardLines);
         ContractType contract = ContractDetector.detect(rawText);
         String url = offerUrl(link.attr("href"));
         return new ParsedOffer(source(), title, company, location, contract, url, rawText);
+    }
+
+    /** Hook to tidy the company line (Computrabajo puts the rating in front: "4.1 Textiles Camones"). */
+    protected String cleanCompany(String company) {
+        return company;
+    }
+
+    /** Location among the card lines after the title. Default: a postcode / "(31)" line, else a city-name line. */
+    protected java.util.Optional<String> pickLocation(List<String> rest) {
+        return rest.stream().filter(LinkCardAlertParser::isStrongLocation).findFirst()
+                .or(() -> rest.stream().filter(LinkCardAlertParser::looksLikeLocation).findFirst());
     }
 
     /** Climb from the link to the largest ancestor that still contains only this job. */
