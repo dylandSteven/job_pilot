@@ -101,6 +101,27 @@ public class AlertParserTest {
 
     /** Real Hellowork alert (scrubbed): links are Base64 tracking links that contain the recipient's email. */
     @Test
+    void welcomeToTheJungleCompanyAlert() throws IOException {
+        // Real "Les nouveautés du jour pour Scaleway, SOGECLAIR" email (27/12/2026, tracking links removed): 8 jobs
+        WelcomeToTheJungleAlertParser parser = new WelcomeToTheJungleAlertParser();
+        RawEmail email = fixture("wttj-alert.html", "Welcome to the Jungle <alerts@welcometothejungle.com>");
+        assertThat(parser.supports(email)).isTrue();
+
+        List<ParsedOffer> offers = parser.parse(email);
+
+        assertThat(offers).hasSize(8);
+        ParsedOffer first = offers.get(0);
+        assertThat(first.title()).isEqualTo("Storage - Software Engineer - Block");
+        assertThat(first.company()).isEqualTo("Scaleway");
+        assertThat(first.location()).isEqualTo("Paris");
+        assertThat(first.contract()).isEqualTo(ContractType.CDI);
+        assertThat(first.url()).startsWith("https://www.welcometothejungle.com/fr/jobs?query=");
+        // company headers ("Scaleway / Voir le profil") are not jobs
+        assertThat(offers).noneMatch(o -> o.title().equals("Voir le profil") || o.title().equals(o.company()));
+        assertThat(offers.get(1).contract()).isEqualTo(ContractType.CDD);   // "CDD / Temporaire - Paris"
+    }
+
+    @Test
     void computrabajoListAlert() throws IOException {
         // Real "Tu lista de empleos" email (20/12/2026, scrubbed): 7 cards, tracking links ?url=<offer url>
         ComputrabajoAlertParser parser = new ComputrabajoAlertParser();

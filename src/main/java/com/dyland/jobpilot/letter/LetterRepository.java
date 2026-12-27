@@ -17,6 +17,9 @@ public interface LetterRepository extends JpaRepository<Letter, Long> {
     @Query("select l from Letter l join fetch l.offer where l.status = :status order by l.createdAt desc")
     List<Letter> findByStatusWithOffer(@Param("status") LetterStatus status);
 
+    @Query("select l from Letter l join fetch l.offer where l.offer.id = :offerId order by l.createdAt desc")
+    List<Letter> findByOfferIdWithOffer(@Param("offerId") Long offerId);
+
     @Query("select l from Letter l join fetch l.offer where l.id = :id")
     Optional<Letter> findByIdWithOffer(@Param("id") Long id);
 }

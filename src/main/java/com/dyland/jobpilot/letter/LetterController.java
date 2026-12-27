@@ -112,6 +112,34 @@ public class LetterController {
         return java.util.Map.of("pdf", LetterPdf.write(l, java.nio.file.Path.of(dir)).toString());
     }
 
+    /**
+     * One click from the apply page (27/12/2026): the offer's latest letter, or a new one if it has none (or with
+     * ?fresh=true), written as a PDF and opened on your Mac. Generating takes ~20-60 s with the local model.
+     */
+    @PostMapping("/for-offer/{offerId}/open")
+    public java.util.Map<String, Object> openForOffer(@PathVariable Long offerId,
+            @RequestParam(defaultValue = "false") boolean fresh,
+            @org.springframework.beans.factory.annotation.Value("${jobpilot.apply.letter-dir:${user.home}/.jobpilot/letters}") String dir)
+            throws java.io.IOException {
+        List<Letter> existing = letters.findByOfferIdWithOffer(offerId);
+        boolean generated = fresh || existing.isEmpty();
+        Long letterId = generated ? service.generateFor(offerId, null).getId() : existing.get(0).getId();
+        Letter l = find(letterId);
+        java.nio.file.Path pdf = LetterPdf.write(l, java.nio.file.Path.of(dir));
+        try {
+            new ProcessBuilder("open", pdf.toString()).inheritIO().start();   // macOS: opens it in Preview
+        } catch (java.io.IOException e) {
+            // not on a Mac: the path is in the answer
+        }
+        java.util.Map<String, Object> r = new java.util.LinkedHashMap<>();
+        r.put("letterId", l.getId());
+        r.put("generated", generated);
+        r.put("status", l.getStatus());
+        r.put("warnings", LetterLint.check(l.getBody()));
+        r.put("pdf", pdf.toString());
+        return r;
+    }
+
     @PostMapping("/{id}/sent")
     @Transactional
     public LetterDto sent(@PathVariable Long id) {

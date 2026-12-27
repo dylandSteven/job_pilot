@@ -25,6 +25,7 @@
 <p class="hint">Offers with an approved letter, not applied yet. <b>Fill</b> = the bot fills the form (you check and submit).
 <b>Open</b> = opens it in your normal browser, writes the letter PDF and copies the letter text. Then <b>Applied ✓</b>, <b>Skip</b>, or <b>Expired</b> (offer taken down).</p>
 <p><button id="batch">Fill all (up to 5)</button> <button id="stop">Stop batch</button> <small>fills every Hellowork / SuccessFactors row, each in its own tab; then you check and submit each tab.</small></p>
+<p>Letter for any offer: <input id="letterOffer" size="6" placeholder="offer #"> <label><input type="checkbox" id="letterFresh"> new one</label> <button id="letterGo">Letter</button> <small>opens its letter as a PDF; writes one first if it has none (~20-60 s).</small></p>
 <table>
   <thead><tr><th>Offer</th><th>Score</th><th>Company</th><th>Title</th><th>Site</th><th></th></tr></thead>
   <tbody id="rows"><tr><td colspan="6">Loading…</td></tr></tbody>
@@ -54,6 +55,27 @@ async function load() {
     const ids = `offerId=${r.offerId}&letterId=${r.letterId}`;
     if (fillUrl[r.how]) btn('Fill', '', () => post(fillUrl[r.how], ids));
     btn('Open', '', () => post(`/api/apply/manual/${r.offerId}?letterId=${r.letterId}`));
+    btn('Letter', '', () => letterFor(r.offerId, false));
+    // AI Fill: offers whose stored link is a real page (not LinkedIn, not a WTTJ search) and no dedicated filler.
+    if (r.how === 'MANUAL' && !/linkedin\.com|welcometothejungle\.com\/fr\/jobs\?query/.test(r.url || ''))
+      btn('AI Fill', '', () => post('/api/apply/ai', ids));
+    // 27/12/2026: LinkedIn offers whose "Apply ↗" goes to the company's site. The bot never opens LinkedIn:
+    // YOU click Apply in your own browser, copy the company page's address, paste it here.
+    if (r.how === 'MANUAL' && (r.url || '').includes('linkedin.com')) {
+      btn('Fill from link', '', async () => {
+        const link = (prompt('Paste the COMPANY page address (after LinkedIn\'s "Apply ↗"):') || '').trim();
+        if (!link) return 'Cancelled';
+        if (link.includes('linkedin.com')) throw new Error('That is still LinkedIn: paste the company site address.');
+        // Sites with their own filler first (27/12/2026: careers.thalesgroup.com went to the SuccessFactors filler
+        // by mistake); every other site goes to the AI filler.
+        if (/thalesgroup\.com/i.test(link))
+          return post('/api/apply/thales', `url=${encodeURIComponent(link)}&source=linkedin&offerId=${r.offerId}`);
+        if (/successfactors\.|jobs\.atos\.net|careers\.capgemini\./i.test(link))
+          return post('/api/apply/successfactors',
+            `url=${encodeURIComponent(link)}&source=linkedin&offerId=${r.offerId}&letterId=${r.letterId}`);
+        return post('/api/apply/ai', `url=${encodeURIComponent(link)}&offerId=${r.offerId}&letterId=${r.letterId}`);
+      });
+    }
     btn('Applied ✓', 'ok', async () => {
       await post(`/api/offers/${r.offerId}/applied`, 'note=' + encodeURIComponent('marked from apply page'));
       await post(`/api/letters/${r.letterId}/sent`).catch(() => {});
@@ -70,6 +92,19 @@ async function load() {
     tb.appendChild(tr);
   }
 }
+// 27/12/2026: open an offer's letter as a PDF; generates one first if the offer has none (~20-60 s).
+async function letterFor(offerId, fresh) {
+  show(`Letter for offer ${offerId}: ${fresh ? 'writing a new one' : 'opening (writing it first if there is none)'}…`);
+  const r = JSON.parse(await post(`/api/letters/for-offer/${offerId}/open?fresh=${fresh}`));
+  return `Letter ${r.letterId} (${r.status}${r.generated ? ', just written' : ''}) opened: ${r.pdf}`
+    + (r.warnings.length ? ` — ⚠ check: ${r.warnings.join('; ')}` : '')
+    + (r.status === 'DRAFT' ? ` — approve it: curl -X POST localhost:8080/api/letters/${r.letterId}/approve` : '');
+}
+document.getElementById('letterGo').onclick = async () => {
+  const id = document.getElementById('letterOffer').value.trim();
+  if (!id) return;
+  try { show(await letterFor(id, document.getElementById('letterFresh').checked)); } catch (e) { show('⚠ ' + e.message); }
+};
 document.getElementById('batch').onclick = async () => {
   try { const r = JSON.parse(await post('/api/apply/batch?limit=5'));
         show('Filling: ' + (r.filling.join(', ') || 'none') + (r.skipped.length ? ' — skipped: ' + r.skipped.join('; ') : ''));

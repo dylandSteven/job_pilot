@@ -17,6 +17,8 @@ jobpilot:
       auto-consent: true
       ai-tool-consent: agree      # or: disagree
       internship-salary: "1500"
+      email: stevendylandsaldana@gmail.com
+      portfolio: https://dyland-portfolio-844yh1r7j-dylandstevens-projects.vercel.app/      
       answers:
         work-authorized: "Oui"        # put your answer: "Oui" or "Non"
         disability: "Non"          # "J'ai un handicap pour lequel…"
@@ -33,7 +35,7 @@ jobpilot:
     credentials-file: ${user.home}/.jobpilot/credentials.json
     tokens-dir: ${user.home}/.jobpilot/tokens
     # Gmail search syntax. Narrow it with a label once you set up a filter (e.g. label:job-alerts).
-    query: "from:(hellowork.com OR indeed.com OR jooble.org OR jobalerts-noreply@linkedin.com OR computrabajo.com) newer_than:7d"
+    query: "from:(hellowork.com OR indeed.com OR jooble.org OR jobalerts-noreply@linkedin.com OR jobs-noreply@linkedin.com OR computrabajo.com OR alerts@welcometothejungle.com) newer_than:7d"
     max-messages: 100
     # When set, raw alert HTML is written here so you can turn real emails into test fixtures.
     dump-dir: email-dumps

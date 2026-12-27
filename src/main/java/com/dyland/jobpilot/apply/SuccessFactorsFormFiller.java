@@ -981,7 +981,9 @@ public class SuccessFactorsFormFiller {
     }
 
     private static boolean alreadyApplied(Page page) {
-        return page.getByText(Pattern.compile("d[ée]j[àa] postul[ée]", Pattern.CASE_INSENSITIVE)).count() > 0;
+        // "Vous avez déjà postulé pour ce poste." (27/12/2026, Capgemini: URL has isApplicationDenied=true)
+        return page.url().contains("isApplicationDenied=true")
+                || page.getByText(Pattern.compile("d[ée]j[àa] postul[ée]", Pattern.CASE_INSENSITIVE)).count() > 0;
     }
 
     private void done(Long offerId, Long letterId, String offerUrl, String note) {

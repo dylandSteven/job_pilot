@@ -15,7 +15,9 @@ final class ExpiredOffer {
             "cette offre a expire", "offre expiree", "cette offre n'est plus en ligne", "n'est plus en ligne",
             "ce poste n'est plus disponible", "cette annonce n'est plus disponible", "annonce expiree",
             "this job is no longer available", "no longer accepting applications", "this job has expired",
-            "job is no longer available", "position has been filled");
+            "job is no longer available", "position has been filled",
+            // Thales, 27/12/2026: "the job you are trying to apply for is no longer available"
+            "is no longer available", "n'est plus disponible");
 
     private ExpiredOffer() {
     }

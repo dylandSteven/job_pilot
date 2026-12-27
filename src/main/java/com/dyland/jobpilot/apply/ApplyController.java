@@ -28,10 +28,12 @@ public class ApplyController {
     private final SuccessFactorsFormFiller atos;
     private final HelloworkFormFiller hellowork;
     private final com.dyland.jobpilot.letter.LetterRepository letters;
+    private final AiFormFiller ai;
 
     public ApplyController(BrowserSession browser, OfferRepository offers, ThalesFormFiller thales,
                            ApplicationService applications, SuccessFactorsFormFiller atos, HelloworkFormFiller hellowork,
-                           com.dyland.jobpilot.letter.LetterRepository letters) {
+                           com.dyland.jobpilot.letter.LetterRepository letters, AiFormFiller ai) {
+        this.ai = ai;
         this.browser = browser;
         this.offers = offers;
         this.thales = thales;
@@ -123,6 +125,37 @@ public class ApplyController {
         refuseLinkedIn(target);
         atos.start(target, src == null ? "atos" : src, offerId, letterId, internship);
         return Map.of("status", "filling started: log in if asked, fill the salary, check, then click Postuler yourself");
+    }
+
+    /**
+     * 27/12/2026: AI filler for any other site. url = the company's application page (default: the stored offer's
+     * URL). Fills what it can from profile.yaml, outlines what's left, never submits.
+     */
+    @PostMapping("/ai")
+    public Map<String, String> aiFill(@RequestParam(required = false) String url,
+                                      @RequestParam(required = false) Long offerId,
+                                      @RequestParam(required = false) Long letterId,
+                                      @RequestParam(defaultValue = "false") boolean force) {
+        String target = url;
+        String title = null;
+        String company = null;
+        boolean internship = false;
+        if (offerId != null) {
+            Offer offer = applications.find(offerId);
+            checkNotApplied(offer, force);
+            if (target == null) {
+                target = offer.getUrl();
+            }
+            title = offer.getTitle();
+            company = offer.getCompany();
+            internship = offer.getContract() == com.dyland.jobpilot.offer.ContractType.STAGE
+                    || offer.getTitle().toLowerCase().matches(".*\\b(stage|stagiaire|intern|internship)\\b.*");
+        }
+        if (target == null) {
+            throw new IllegalArgumentException("Give url (the company's application page) or offerId");
+        }
+        ai.start(target, offerId, letterId, title, company, internship);
+        return Map.of("status", "AI filling started: check every field (red = left for you), tick consents, submit yourself");
     }
 
     /**

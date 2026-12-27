@@ -45,10 +45,14 @@ public class ThalesFormFiller {
     private final ApplicantInfo me;
     private final ApplicationService applications;
 
-    public ThalesFormFiller(BrowserSession browser, ApplicantInfo me, ApplicationService applications) {
+    private final org.springframework.beans.factory.ObjectProvider<AiFormFiller> ai;
+
+    public ThalesFormFiller(BrowserSession browser, ApplicantInfo me, ApplicationService applications,
+                            org.springframework.beans.factory.ObjectProvider<AiFormFiller> ai) {
         this.browser = browser;
         this.me = me;
         this.applications = applications;
+        this.ai = ai;
     }
 
     /** Starts filling in the background; follow progress in the app log and in the browser window. */
@@ -75,8 +79,24 @@ public class ThalesFormFiller {
                 me.cvFile().getFileName(), me.email().isBlank() ? "NOT SET" : "set");
         Page page = browser.context().newPage();
         page.onDialog(dialog -> dialog.dismiss());   // the recording showed "leave page?" dialogs on Next
-        page.navigate(englishVersion(offerUrl));
+        String english = englishVersion(offerUrl);
+        page.navigate(english);
         page.bringToFront();
+        // 27/12/2026: offers posted only on the French site (…EXTERNALFRFR, e.g. R0345719) don't exist on
+        // /global/en/: "the job you are trying to apply for is no longer available". Then use the French page.
+        if (!english.equals(offerUrl)) {
+            page.waitForTimeout(2500);
+            if (ExpiredOffer.says(page)) {
+                log.info("Thales: this offer is only on the French site: using it (French labels, check every step).");
+                page.navigate(offerUrl);
+                page.waitForTimeout(2500);
+            }
+        }
+        if (ExpiredOffer.says(page)) {
+            log.info("Thales: the offer is no longer available on the French site either.");
+            Notifier.needsYou("This Thales offer is no longer available.");
+            return;
+        }
         closeChatbot(page);
 
         clickApplyNow(page);
@@ -102,6 +122,11 @@ public class ThalesFormFiller {
                 waitForOverlay(page);
             }
             fillKnownFields(page, source);
+            // 27/12/2026: French-only offers have a French form; the labels above are English. The AI filler
+            // reads this step's fields and fills what's still empty (from profile.yaml only).
+            if (page.url().contains("/fr/fr/")) {
+                fillStepWithAi(page, offerId);
+            }
             if (me.autoConsent()) {
                 tickConsents(page);
             }
@@ -109,7 +134,8 @@ public class ThalesFormFiller {
                 log.warn("Thales: stopped, nothing done for {} minutes.", HUMAN_WAIT_MINUTES);
                 return;
             }
-            Locator next = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Next").setExact(true));
+            Locator next = page.getByRole(AriaRole.BUTTON,
+                    new Page.GetByRoleOptions().setName(Pattern.compile("^\\s*(Next|Suivant)\\s*$")));
             if (next.count() == 0) {
                 log.info("Thales: no Next button on this step, stopping here.");
                 return;
@@ -161,17 +187,59 @@ public class ThalesFormFiller {
         closeChatbot(page);
         Locator apply = page.getByText(Pattern.compile("^\\s*(Apply Now|Postulez maintenant)"))
                 .locator("visible=true").first();
+        boolean clicked = false;
         try {
-            apply.click(new Locator.ClickOptions().setTimeout(15_000));
+            apply.click(new Locator.ClickOptions().setTimeout(8_000));
+            clicked = true;
         } catch (RuntimeException e) {
-            log.info("Thales: couldn't click 'Apply Now' myself. Click it in the browser, I'll take over from the form.");
-            page.bringToFront();
+            // 27/12/2026: the French Career Bot ("Robot Thales") covered the button. Close it again, then go to
+            // the link's address, or click through whatever covers it.
+            closeChatbot(page);
+            try {
+                Locator link = apply.locator("xpath=ancestor-or-self::a[1]");
+                String href = link.count() > 0 ? link.first().getAttribute("href") : null;
+                if (href != null && !href.isBlank() && !href.startsWith("#") && !href.startsWith("javascript")) {
+                    page.navigate(href.startsWith("http") ? href : java.net.URI.create(page.url()).resolve(href).toString());
+                } else {
+                    apply.click(new Locator.ClickOptions().setTimeout(5_000).setForce(true));
+                }
+                clicked = true;
+            } catch (RuntimeException again) {
+                log.info("Thales: couldn't click 'Apply Now' myself. Click it in the browser, I'll take over from the form.");
+                Notifier.needsYou("Click 'Postulez maintenant' on the Thales page.");
+                page.bringToFront();
+            }
         }
-        // The form is there when its first question is.
-        Locator formStarted = page.getByLabel("How did you hear about us?*")
-                .or(page.getByRole(AriaRole.TEXTBOX, new Page.GetByRoleOptions().setName("Given Name")))
-                .or(page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Upload Resume")));
-        formStarted.first().waitFor(new Locator.WaitForOptions().setTimeout(HUMAN_WAIT_MINUTES * 60_000.0));
+        if (clicked) {
+            log.info("Thales: clicked 'Apply Now'.");
+        }
+        // The form is there when its first question is (English or French form).
+        Locator formStarted = page.getByLabel(Pattern.compile("How did you hear about us|Comment avez-vous", Pattern.CASE_INSENSITIVE))
+                .or(page.getByRole(AriaRole.TEXTBOX, new Page.GetByRoleOptions().setName(Pattern.compile("Given Name|Prénom"))))
+                .or(page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions()
+                        .setName(Pattern.compile("Upload Resume|Télécharger|Importer|Charger", Pattern.CASE_INSENSITIVE))));
+        try {
+            formStarted.first().waitFor(new Locator.WaitForOptions().setTimeout(HUMAN_WAIT_MINUTES * 60_000.0));
+        } catch (RuntimeException e) {
+            log.info("Thales: the form didn't show up; I continue with what's on the page.");
+        }
+    }
+
+    /** French steps: the AI filler fills the fields this step still has empty. */
+    private void fillStepWithAi(Page page, Long offerId) {
+        AiFormFiller filler = ai.getIfAvailable();
+        if (filler == null) {
+            return;
+        }
+        String title = null;
+        String company = "Thales";
+        boolean internship = false;
+        if (offerId != null) {
+            var offer = applications.find(offerId);
+            title = offer.getTitle();
+            internship = title != null && title.toLowerCase().matches(".*\\b(stage|stagiaire|intern|internship)\\b.*");
+        }
+        filler.fillStep(page, title, company, internship);
     }
 
     /** Uploads the CV once per application. Returns true when it was uploaded on this step. */
@@ -210,6 +278,10 @@ public class ThalesFormFiller {
      * shows the same form in French, so always open the English version of the offer.
      */
     static String englishVersion(String url) {
+        // …EXTERNALFRFR = posted on the French site only: /global/en/ says "no longer available" (27/12/2026).
+        if (url.contains("EXTERNALFRFR")) {
+            return url;
+        }
         return url.replaceFirst("careers\\.thalesgroup\\.com/[a-z]{2}/[a-z]{2}/", "careers.thalesgroup.com/global/en/");
     }
 
@@ -363,7 +435,8 @@ public class ThalesFormFiller {
     }
 
     private static boolean isReviewPage(Page page) {
-        return page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Submit").setExact(true)).count() > 0;
+        return page.getByRole(AriaRole.BUTTON,
+                new Page.GetByRoleOptions().setName(Pattern.compile("^\\s*(Submit|Soumettre|Envoyer ma candidature)\\s*$"))).count() > 0;
     }
 
     // ---- small helpers: every field is optional ----
@@ -443,9 +516,15 @@ public class ThalesFormFiller {
     }
 
     private static void closeChatbot(Page page) {
-        Locator close = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Close Chatbot Window"));
-        if (close.count() > 0 && close.first().isVisible()) {
-            close.first().click();
+        // English "Close Chatbot Window"; the French bot has a French name (27/12/2026).
+        Locator close = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions()
+                .setName(Pattern.compile("(Close|Fermer).*(Chatbot|chat|fen[êe]tre|window)", Pattern.CASE_INSENSITIVE)));
+        try {
+            if (close.count() > 0 && close.first().isVisible()) {
+                close.first().click(new Locator.ClickOptions().setTimeout(3000));
+            }
+        } catch (RuntimeException e) {
+            // not closable now: the apply click handles a covered button
         }
     }
 
@@ -457,6 +536,7 @@ public class ThalesFormFiller {
         private final boolean autoConsent;
         private final String aiToolConsent;
         private final String gender;
+        private final String portfolio;   // 27/12/2026: for "Site web / Portfolio" fields
 
         public ApplicantInfo(
                 @Value("${jobpilot.apply.given-name:Dyland}") String givenName,
@@ -470,7 +550,9 @@ public class ThalesFormFiller {
                 @Value("${jobpilot.apply.cv-file:${user.home}/.jobpilot/CV_FR_Dyland_Saldana.pdf}") String cvFile,
                 @Value("${jobpilot.apply.auto-consent:false}") boolean autoConsent,
                 @Value("${jobpilot.apply.ai-tool-consent:agree}") String aiToolConsent,
-                @Value("${jobpilot.apply.gender:}") String gender) {
+                @Value("${jobpilot.apply.gender:}") String gender,
+                @Value("${jobpilot.apply.portfolio:}") String portfolio) {
+            this.portfolio = portfolio;
             this.givenName = givenName;
             this.familyName = familyName;
             this.email = email;
@@ -498,5 +580,6 @@ public class ThalesFormFiller {
         String aiToolConsent() { return aiToolConsent; }
         /** Voluntary, empty by default (the tool then waits for you). Exact option text, e.g. "Male", "Prefer not to say". */
         String gender() { return gender; }
+        String portfolio() { return portfolio; }
     }
 }

@@ -11,6 +11,7 @@ class ExpiredOfferTest {
         assertThat(ExpiredOffer.matches("Désolé, cette offre n’est plus disponible.")).isTrue();
         assertThat(ExpiredOffer.matches("CETTE OFFRE A EXPIRÉ")).isTrue();
         assertThat(ExpiredOffer.matches("No longer accepting applications")).isTrue();
+        assertThat(ExpiredOffer.matches("We're sorry... the job you are trying to apply for is no longer available.")).isTrue();
     }
 
     @Test
