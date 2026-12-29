@@ -154,7 +154,19 @@ public class ApplyController {
         if (target == null) {
             throw new IllegalArgumentException("Give url (the company's application page) or offerId");
         }
-        ai.start(target, offerId, letterId, title, company, internship);
+        String foundOn = null;
+        if (offerId != null) {
+            foundOn = switch (String.valueOf(applications.find(offerId).getSource())) {
+                case "LINKEDIN_ALERT" -> "LinkedIn";
+                case "HELLOWORK" -> "Hellowork";
+                case "INDEED" -> "Indeed";
+                case "JOOBLE" -> "Jooble";
+                case "WELCOME_TO_THE_JUNGLE" -> "Welcome to the Jungle";
+                case "COMPUTRABAJO" -> "Computrabajo";
+                default -> null;
+            };
+        }
+        ai.start(target, offerId, letterId, title, company, internship, foundOn);
         return Map.of("status", "AI filling started: check every field (red = left for you), tick consents, submit yourself");
     }
 

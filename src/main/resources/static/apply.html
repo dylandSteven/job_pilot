@@ -24,6 +24,7 @@
 <h1>Apply queue</h1>
 <p class="hint">Offers with an approved letter, not applied yet. <b>Fill</b> = the bot fills the form (you check and submit).
 <b>Open</b> = opens it in your normal browser, writes the letter PDF and copies the letter text. Then <b>Applied ✓</b>, <b>Skip</b>, or <b>Expired</b> (offer taken down).</p>
+<p><button id="runAll"><b>▶ Run everything</b></button> <small>reads new alerts, scores, writes letters, approves the clean ones (can take a while: letters ~20-60 s each). Then <b>Fill all</b>.</small> <span id="runStatus"></span></p>
 <p><button id="batch">Fill all (up to 5)</button> <button id="stop">Stop batch</button> <small>fills every Hellowork / SuccessFactors row, each in its own tab; then you check and submit each tab.</small></p>
 <p>Letter for any offer: <input id="letterOffer" size="6" placeholder="offer #"> <label><input type="checkbox" id="letterFresh"> new one</label> <button id="letterGo">Letter</button> <small>opens its letter as a PDF; writes one first if it has none (~20-60 s).</small></p>
 <table>
@@ -105,6 +106,18 @@ document.getElementById('letterGo').onclick = async () => {
   if (!id) return;
   try { show(await letterFor(id, document.getElementById('letterFresh').checked)); } catch (e) { show('⚠ ' + e.message); }
 };
+// 27/12/2026: one click for the daily routine; progress shown until it's done, then the queue reloads.
+async function pollRun() {
+  const st = await (await fetch('/api/run/status')).json();
+  const el = document.getElementById('runStatus');
+  if (st.state === 'running') { el.textContent = '⏳ ' + st.step; setTimeout(pollRun, 5000); }
+  else if (st.state === 'done') { el.textContent = '✅ ' + st.summary; load(); }
+  else if (st.state === 'failed') { el.textContent = '⚠ failed at "' + st.step + '": ' + st.error; }
+}
+document.getElementById('runAll').onclick = async () => {
+  try { await post('/api/run/daily'); pollRun(); } catch (e) { show('⚠ ' + e.message); }
+};
+pollRun();   // a run started earlier (or from curl) shows its progress too
 document.getElementById('batch').onclick = async () => {
   try { const r = JSON.parse(await post('/api/apply/batch?limit=5'));
         show('Filling: ' + (r.filling.join(', ') || 'none') + (r.skipped.length ? ' — skipped: ' + r.skipped.join('; ') : ''));

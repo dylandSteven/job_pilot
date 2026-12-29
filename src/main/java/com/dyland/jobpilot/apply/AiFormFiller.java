@@ -93,12 +93,17 @@ public class AiFormFiller {
                 }
                 return el.getAttribute('placeholder') || el.getAttribute('name') || '';
               };
-              const out = []; const radios = {}; let n = 0;
+              const out = []; const radios = {};
+              window.__jpN = window.__jpN || 0;   // ids stay unique across passes (multi-step forms)
               for (const el of document.querySelectorAll('input, select, textarea')) {
+                if (el.hasAttribute('data-jp-id')) continue;   // already seen in an earlier pass
                 const type = (el.getAttribute('type') || el.tagName).toLowerCase();
+                // Search-as-you-type dropdowns (Workday "selectinput", placeholder "Search"): typing doesn't select
+                if (el.getAttribute('data-uxi-widget-type') === 'selectinput' || el.getAttribute('role') === 'combobox'
+                    || (el.getAttribute('placeholder') || '').toLowerCase() === 'search') continue;
                 if (['hidden','submit','button','reset','image','password','search'].includes(type)) continue;
                 if (type !== 'file' && !vis(el)) continue;
-                const id = prefix + '-' + (n++);
+                const id = prefix + '-' + (window.__jpN++);
                 el.setAttribute('data-jp-id', id);
                 const f = { id, type, label: labelOf(el).slice(0, 160), required: el.required || el.getAttribute('aria-required') === 'true',
                             value: (type === 'checkbox' || type === 'radio') ? String(el.checked) : (el.value || '') };
@@ -129,6 +134,8 @@ public class AiFormFiller {
     private final Path letterDir;
     private final String internshipSalary;
     private final ObjectMapper json = new ObjectMapper();
+    /** Where the current offer was found (set per run, browser thread only). */
+    private String foundOn;
 
     public AiFormFiller(BrowserSession browser, ApplicantInfo me, ApplicationService applications, LetterRepository letters,
                         LlmRouter llm, CandidateAnswers answers, JobPilotProperties properties,
@@ -147,6 +154,12 @@ public class AiFormFiller {
 
     /** Checks the inputs now (so the caller gets an error at once), then fills in the background. */
     public void start(String url, Long offerId, Long letterId, String jobTitle, String company, boolean internship) {
+        start(url, offerId, letterId, jobTitle, company, internship, null);
+    }
+
+    /** source = where you found the offer ("LinkedIn", "Hellowork"...), for "Où avez-vous vu l'annonce ?" questions. */
+    public void start(String url, Long offerId, Long letterId, String jobTitle, String company, boolean internship,
+                      String source) {
         if (url == null || !url.startsWith("http")) {
             throw new IllegalArgumentException("Not a URL: " + url);
         }
@@ -176,7 +189,10 @@ public class AiFormFiller {
         String letterText = letter == null ? null : HelloworkFormFiller.asMessage(letter.getBody());
         Path pdf = letterPdf;
         Letter l = letter;
-        browser.runInBackground(() -> fill(url, offerId, l, pdf, letterText, profile, jobTitle, company, internship));
+        browser.runInBackground(() -> {
+            foundOn = source;
+            fill(url, offerId, l, pdf, letterText, profile, jobTitle, company, internship);
+        });
     }
 
     private void fill(String url, Long offerId, Letter letter, Path letterPdf, String letterText, String profile,
@@ -204,40 +220,13 @@ public class AiFormFiller {
         }
         page = openFormIfNeeded(page);
 
-        List<Field> fields = collect(page);
-        log.info("AI: {} fields found on {}.", fields.size(), host(page.url()));
-        if (fields.isEmpty()) {
-            Notifier.needsYou("No form found: open the form yourself, then click AI Fill again.");
-            log.info("AI: no form on this page. If it needs a login or another click, do it and run AI Fill again.");
-            return;
+        RunCtx ctx = new RunCtx(letterPdf, letterText, profile, jobTitle, company, internship);
+        if (fillPass(page, ctx) == 0) {
+            Notifier.needsYou("No form yet: sign in or click Apply yourself, I fill each step as it appears.");
+            log.info("AI: no form on this page yet. Sign in / click 'Apply' yourself (never a password from me): "
+                    + "I watch the tab and fill every new step as it shows up.");
         }
-
-        uploadFiles(page, fields, letterPdf);
-        int byLetter = fillLetterBox(page, fields, letterText);
-
-        List<Field> forModel = fields.stream()
-                .filter(f -> !f.type.equals("file") && !f.filled)
-                .filter(f -> !(f.type.equals("checkbox") && CONSENT.matcher(norm(f.label)).find()))
-                .toList();
-        Map<String, String> values = forModel.isEmpty() ? Map.of()
-                : ask(forModel, profile, jobTitle, company, internship);
-        int filled = 0;
-        for (Field f : forModel) {
-            String v = values.get(f.id);
-            if (v == null || v.isBlank()) {
-                continue;
-            }
-            if (apply(page, f, v)) {
-                f.filled = true;
-                filled++;
-            }
-        }
-        int missing = outlineMissing(page, fields);
-        log.info("AI: filled {} fields{}; {} required field(s) left for you (outlined in red). Consent boxes are "
-                + "yours to tick. Check everything, then submit yourself.", filled,
-                byLetter > 0 ? " + the letter text" : "", missing);
-        Notifier.ready("Form filled by AI: check it and submit.");
-        watch(page, older, offerId, letter);
+        watch(page, older, offerId, letter, ctx);
     }
 
     /**
@@ -272,9 +261,54 @@ public class AiFormFiller {
         return filled;
     }
 
+    /** What one application needs for every step. */
+    private record RunCtx(Path letterPdf, String letterText, String profile, String jobTitle, String company,
+                          boolean internship) {
+    }
+
+    /**
+     * Fills the fields that appeared since the last pass (all of them the first time). Returns how many fields
+     * were found. Multi-step forms (Workday, Thales, BPCE sections) get one pass per step.
+     */
+    private int fillPass(Page page, RunCtx ctx) {
+        List<Field> fields = collect(page);
+        long visible = fields.stream().filter(f -> !f.type.equals("file")).count();
+        if (visible == 0 && fields.stream().noneMatch(f -> f.type.equals("file"))) {
+            return 0;
+        }
+        log.info("AI: {} new fields on {}.", fields.size(), host(page.url()));
+        uploadFiles(page, fields, ctx.letterPdf());
+        int byLetter = fillLetterBox(page, fields, ctx.letterText());
+        List<Field> forModel = fields.stream()
+                .filter(f -> !f.type.equals("file") && !f.filled)
+                .filter(f -> !(f.type.equals("checkbox") && CONSENT.matcher(norm(f.label)).find()))
+                .toList();
+        Map<String, String> values = forModel.isEmpty() ? Map.of()
+                : ask(forModel, ctx.profile(), ctx.jobTitle(), ctx.company(), ctx.internship());
+        int filled = 0;
+        for (Field f : forModel) {
+            String v = values.get(f.id);
+            if (v != null && !v.isBlank() && apply(page, f, v)) {
+                f.filled = true;
+                filled++;
+            }
+        }
+        int missing = outlineMissing(page, fields);
+        log.info("AI: filled {} fields{}; {} required field(s) left for you (red). Consents and search dropdowns "
+                + "are yours. Check, then continue / submit yourself.", filled, byLetter > 0 ? " + the letter text" : "",
+                missing);
+        Notifier.ready("Step filled by AI: check it, then continue.");
+        return fields.size();
+    }
+
     /** The offer page often shows a "Postuler" button before the form. Click it once, follow a new tab. */
     private Page openFormIfNeeded(Page page) {
-        if (collect(page).stream().filter(f -> !f.type.equals("file")).count() >= 2) {
+        // Count without tagging (collect() tags fields, and tagged fields are skipped by the next pass).
+        Object visible = page.evaluate("() => [...document.querySelectorAll('input, select, textarea')].filter(el => {"
+                + " const t = (el.getAttribute('type') || el.tagName).toLowerCase();"
+                + " if (['hidden','submit','button','reset','image','file','search'].includes(t)) return false;"
+                + " const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length");
+        if (visible instanceof Number n && n.intValue() >= 2) {
             return page;
         }
         Locator buttons = page.locator("button, a, [role=button], input[type=submit]").locator("visible=true");
@@ -425,6 +459,8 @@ public class AiFormFiller {
                 Disability: %s
                 Expected internship salary (monthly, EUR): %s
                 Portfolio / personal website: %s
+                Where I found this offer (for "which site / how did you hear about us"): %s
+                Phone digits only, French format, no "+": %s
 
                 === CANDIDATE PROFILE ===
                 %s
@@ -434,7 +470,7 @@ public class AiFormFiller {
                 """.formatted(nz(jobTitle), nz(company), internship ? "internship" : "job",
                 me.givenName(), me.familyName(), me.email(), me.phone(), me.postalCode(), me.school(), me.diploma(),
                 internship ? me.internshipStart() : "", nz(answers.workAuthorized()), nz(answers.disability()),
-                internship ? nz(internshipSalary) : "", nz(me.portfolio()), profile, list);
+                internship ? nz(internshipSalary) : "", nz(me.portfolio()), nz(foundOn), frenchPhone(me.phone()), profile, list);
         try {
             LlmResponse r = llm.complete(new LlmRequest(system, user, LlmTier.LOCAL, ANSWER_SCHEMA, 2000));
             String text = r.text().strip().replaceAll("^```[a-z]*\\s*", "").replaceAll("\\s*```$", "");
@@ -481,7 +517,7 @@ public class AiFormFiller {
                     }
                     f.frame.locator("[data-jp-id='" + f.id + "']").check(new Locator.CheckOptions().setForce(true));
                 }
-                default -> f.frame.locator("[data-jp-id='" + f.id + "']").fill(value);
+                default -> f.frame.locator("[data-jp-id='" + f.id + "']").fill(phoneSafe(f, value));
             }
             return true;
         } catch (RuntimeException e) {
@@ -508,7 +544,7 @@ public class AiFormFiller {
     }
 
     /** Marks the offer APPLIED when a thank-you text shows; closing the tab ends it without marking. Up to 60 min. */
-    private void watch(Page page, Set<Page> older, Long offerId, Letter letter) {
+    private void watch(Page page, Set<Page> older, Long offerId, Letter letter, RunCtx ctx) {
         long end = System.currentTimeMillis() + 60 * 60_000L;
         while (System.currentTimeMillis() < end) {
             try {
@@ -533,12 +569,45 @@ public class AiFormFiller {
                         return;
                     }
                 }
+                // New step / page (after your login, "Suivant", Workday's next page, a tab it opened): fill it too.
+                for (Page p : page.context().pages()) {
+                    if (!older.contains(p) && !p.isClosed()) {
+                        fillPass(p, ctx);
+                    }
+                }
                 page.waitForTimeout(3000);
             } catch (RuntimeException e) {
                 log.info("AI: tab closed; offer {} not marked.", offerId);
                 return;
             }
         }
+    }
+
+    /**
+     * 29/12/2026 (BPCE / Lumesse): "+33759362668" was refused ("6 à 15 chiffres... caractères numériques, espaces,
+     * tirets") because the country code is a separate dropdown. Phone fields get the French national number
+     * ("0759362668"), which every French form accepts with or without a country dropdown.
+     */
+    static String phoneSafe(Field f, String value) {
+        boolean phoneField = PHONE_LABEL.matcher(norm(f.label)).find() || "tel".equals(f.type);
+        return phoneField && value.trim().startsWith("+") ? frenchPhone(value) : value;
+    }
+
+    private static final Pattern PHONE_LABEL = Pattern.compile("telephone|phone|portable|mobile|numero de tel");
+
+    /** "+33 7 59 36 26 68" / "+33759362668" -> "0759362668"; other numbers: digits only. */
+    static String frenchPhone(String phone) {
+        if (phone == null) {
+            return "";
+        }
+        String digits = phone.replaceAll("[^0-9+]", "");
+        if (digits.startsWith("+33")) {
+            return "0" + digits.substring(3);
+        }
+        if (digits.startsWith("0033")) {
+            return "0" + digits.substring(4);
+        }
+        return digits.replace("+", "");
     }
 
     static String norm(String s) {

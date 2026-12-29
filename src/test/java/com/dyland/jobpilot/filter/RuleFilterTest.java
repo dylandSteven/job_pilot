@@ -53,6 +53,18 @@ class RuleFilterTest {
     }
 
     @Test
+    void passesInternshipsInFrenchTownsWithoutDepartment() {
+        // LinkedIn, 29/12/2026: "STAGE - Développement Java d'un outil de simulation aérienne | Massy"
+        FilterResult r = filter.evaluate(offer("STAGE - Développement Java d'un outil de simulation", "Thales", "Massy",
+                ContractType.STAGE));
+        assertThat(r.passed()).as(r.reasonsAsText()).isTrue();
+        FilterResult us = filter.evaluate(offer("Stage Java developer", "Acme", "Irving, TX", ContractType.STAGE));
+        assertThat(us.passed()).isFalse();
+        FilterResult cdi = filter.evaluate(offer("Développeur Java", "Acme", "Massy", ContractType.CDI));
+        assertThat(cdi.passed()).isFalse();
+    }
+
+    @Test
     void passesFreelanceInToulouse() {
         FilterResult r = filter.evaluate(offer("Développeur Java freelance", "Client", "Toulouse (31)", ContractType.FREELANCE));
         assertThat(r.passed()).as(r.reasonsAsText()).isTrue();

@@ -115,7 +115,11 @@ public class RuleFilter {
                     .anyMatch(loc -> TextNormalizer.containsTerm(location, loc));
             if (!anyContractOk) {
                 // Outside the "any contract" area: some contracts (internships) are accepted anywhere in France.
-                boolean inFrance = isInFrance(location, rules);
+                // 29/12/2026: LinkedIn writes French towns without a department ("Massy", "Palaiseau", "Buc"), so
+                // internships there were rejected. For contracts accepted anywhere in France, a town with no sign of
+                // another country now counts as France; the scorer still judges the offer.
+                boolean inFrance = isInFrance(location, rules)
+                        || (contract != null && rules.anywhereInFranceContracts().contains(contract) && !looksForeign(location));
                 boolean contractOkAnywhere = contract != null && rules.anywhereInFranceContracts().contains(contract);
                 if (!(inFrance && contractOkAnywhere)) {
                     rejections.add(inFrance
@@ -131,7 +135,9 @@ public class RuleFilter {
         if (!location.isEmpty()) {
             boolean remoteOnlyPlace = rules.remoteOnlyLocations().stream()
                     .anyMatch(loc -> TextNormalizer.containsTerm(location, loc));
-            boolean remote = REMOTE_MARKERS.stream().anyMatch(m -> TextNormalizer.containsTerm(location, m));
+            // "Java Backend Developer - Remote Work | Colombia": the title can say it too (29/12/2026)
+            boolean remote = REMOTE_MARKERS.stream().anyMatch(m -> TextNormalizer.containsTerm(location, m)
+                    || TextNormalizer.containsTerm(title, m));
             if (remoteOnlyPlace && !remote) {
                 rejections.add("location only accepted if remote: " + offer.location());
             }
@@ -141,6 +147,22 @@ public class RuleFilter {
             return new FilterResult(true, List.of("passed rule filter"));
         }
         return new FilterResult(false, rejections);
+    }
+
+    /** Countries and big foreign cities seen in alerts, compared on normalized text (no accents, lower case). */
+    private static final List<String> FOREIGN = List.of(
+            "united states", "usa", "canada", "mexico", "colombia", "argentina", "chile", "peru", "brazil", "brasil",
+            "guatemala", "ecuador", "uruguay", "costa rica", "latin america", "latam", "lima", "bogota", "spain",
+            "espana", "portugal", "germany", "deutschland", "belgium", "belgique", "switzerland", "suisse",
+            "united kingdom", "uk", "england", "london", "ireland", "netherlands", "italy", "poland", "india",
+            "morocco", "maroc", "tunisia", "tunisie", "luxembourg", "toronto", "montreal", "new york", "madrid",
+            "barcelona", "berlin", "munich", "amsterdam", "dublin", "remote");
+    /** US / Canadian state codes at the end: "Irving, TX", "Toronto, ON (Hybrid)". */
+    private static final java.util.regex.Pattern STATE_CODE = java.util.regex.Pattern.compile(",\\s*[a-z]{2}(\\s*\\(.*\\))?$");
+
+    static boolean looksForeign(String normalizedLocation) {
+        return STATE_CODE.matcher(normalizedLocation).find()
+                || FOREIGN.stream().anyMatch(w -> TextNormalizer.containsTerm(normalizedLocation, w));
     }
 
     /** A French department "(13)", a French postcode "13002", or a word from france-locations. */
